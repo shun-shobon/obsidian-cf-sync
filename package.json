@@ -35,7 +35,7 @@
 		"miniflare": "4.20260730.0",
 		"oxfmt": "0.80.0",
 		"oxlint": "1.87.0",
-		"oxlint-tsgolint": "7.0.2008",
+		"oxlint-tsgolint": "7.0.2009",
 		"tsx": "4.23.15",
 		"typescript": "7.0.2",
 		"vitest": "5.1.2",
