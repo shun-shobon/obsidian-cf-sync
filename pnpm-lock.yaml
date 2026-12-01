@@ -196,8 +196,8 @@ catalogs:
       specifier: 26.7.2
       version: 26.7.2
     js-base64:
-      specifier: 3.9.7
-      version: 3.9.7
+      specifier: 3.9.8
+      version: 3.9.8
     lib0:
       specifier: 0.2.120
       version: 0.2.120
@@ -251,7 +251,7 @@ importers:
         version: 4.13.7
       js-base64:
         specifier: 'catalog:'
-        version: 3.9.7
+        version: 3.9.8
       miniflare:
         specifier: 4.20260730.0
         version: 4.20260730.0
@@ -311,7 +311,7 @@ importers:
         version: 26.7.2(typescript@7.0.2)
       js-base64:
         specifier: 'catalog:'
-        version: 3.9.7
+        version: 3.9.8
       lib0:
         specifier: 'catalog:'
         version: 0.2.120
@@ -367,7 +367,7 @@ importers:
     devDependencies:
       js-base64:
         specifier: 'catalog:'
-        version: 3.9.7
+        version: 3.9.8
 
   packages/sync-core:
     dependencies:
@@ -379,7 +379,7 @@ importers:
         version: 26.7.2(typescript@7.0.2)
       js-base64:
         specifier: 'catalog:'
-        version: 3.9.7
+        version: 3.9.8
       lib0:
         specifier: 'catalog:'
         version: 0.2.120
@@ -409,7 +409,7 @@ importers:
         version: 6.2.18
       js-base64:
         specifier: 'catalog:'
-        version: 3.9.7
+        version: 3.9.8
       valibot:
         specifier: 'catalog:'
         version: 1.5.0(typescript@7.0.2)
@@ -1893,8 +1893,8 @@ packages:
   jose@6.2.18:
     resolution: {integrity: sha512-doV4thUwgkrycJH4yLeqwTGIIZphHl+pk7CPReuMIhYhncmgzdko85MaCG4YQFTxqMFr1/oEH32tZuKKovcDEg==}
 
-  js-base64@3.9.7:
-    resolution: {integrity: sha512-UT2XYOCbXOXYoymbytretRDFnb6E6vYPqC1blehA/alnG6vRC0mNTQ6ijXYAPtiCG9o1FDNJXJvQtCwbChFDRQ==}
+  js-base64@3.9.8:
+    resolution: {integrity: sha512-7NWSBPIxE0LY7ShjVwJYA2YnuzNghaxIj6S6hUbbAOqTf89Kp5UoJCVQ+3rKy1Wa+oK76bGtg/d8kgmTlXQtlw==}
 
   kleur@4.1.5:
     resolution: {integrity: sha512-o+NO+8WrRiQEE4/7nwRJhN1HWpVmJm511pBHUxPLtp0BUISzlBplORYSmTclCnJvQq2tKu/sgl3xVpkc7ZWuQQ==}
@@ -3330,7 +3330,7 @@ snapshots:
 
   jose@6.2.18: {}
 
-  js-base64@3.9.7: {}
+  js-base64@3.9.8: {}
 
   kleur@4.1.5: {}
 
