@@ -19,10 +19,6 @@ export function applyMove(
 		return { file: current.file, conflictReason: "move-rejected" };
 	}
 
-	if (operation.path === current.file.path) {
-		return { file: current.file };
-	}
-
 	const file = {
 		...current.file,
 		path: operation.path,
