@@ -25,7 +25,7 @@ const metadata = {
 	registration_endpoint: "https://team.cloudflareaccess.com/register",
 };
 
-function setup() {
+function setup(save: () => Promise<void> = async () => {}) {
 	const requests: HttpRequest[] = [];
 	let saves = 0;
 	const state: AuthState = {};
@@ -64,6 +64,7 @@ function setup() {
 		requests,
 		client: new OAuthClient("https://sync.example.com", state, transport, async () => {
 			saves++;
+			await save();
 		}),
 		saves: () => saves,
 	};
@@ -163,6 +164,110 @@ describe("Managed OAuth", () => {
 			bytes: new ArrayBuffer(0),
 		});
 		await expect(refresh).rejects.toThrow("変更");
+		expect(state.tokens).toBeUndefined();
+	});
+
+	it("ログインの準備中にログアウトしたら認可コードの待ち受けを再開しない", async () => {
+		const { client, state } = setup();
+		const login = client.begin();
+		await client.logout();
+		await expect(login).rejects.toThrow("変更");
+		expect(state.pending).toBeUndefined();
+	});
+
+	it("再ログイン時に以前の認可のリフレッシュトークンを流用しない", async () => {
+		const state: AuthState = {
+			registration: { metadata, clientId: "new-client", resource },
+			pending: { state: "login", verifier: "a".repeat(43), createdAt: Date.now() },
+			tokens: { accessToken: "old", refreshToken: "old-refresh", expiresAt: 0 },
+		};
+		const client = new OAuthClient(
+			"https://sync.example.com",
+			state,
+			async () => ({
+				status: 200,
+				headers: {},
+				bytes: new ArrayBuffer(0),
+				text: JSON.stringify({ access_token: "new", expires_in: 900, token_type: "Bearer" }),
+			}),
+			async () => {},
+		);
+		await expect(client.finish({ state: "login", code: "code" })).rejects.toThrow("リフレッシュ");
+		expect(state.tokens?.accessToken).toBe("old");
+	});
+
+	it("再ログイン後に前の認可の更新が失敗しても新しいトークンは有効なままにする", async () => {
+		const state: AuthState = {
+			registration: { metadata, clientId: "client", resource },
+			pending: { state: "login", verifier: "a".repeat(43), createdAt: Date.now() },
+			tokens: { accessToken: "old", refreshToken: "old-refresh", expiresAt: 0 },
+		};
+		let finishRefresh!: (value: HttpResponse) => void;
+		const client = new OAuthClient(
+			"https://sync.example.com",
+			state,
+			async (request) => {
+				if (new URLSearchParams(request.body as string).get("grant_type") === "refresh_token") {
+					return await new Promise<HttpResponse>((done) => {
+						finishRefresh = done;
+					});
+				}
+				return {
+					status: 200,
+					headers: {},
+					bytes: new ArrayBuffer(0),
+					text: JSON.stringify({
+						access_token: "new",
+						refresh_token: "new-refresh",
+						token_type: "Bearer",
+						expires_in: 900,
+					}),
+				};
+			},
+			async () => {},
+		);
+		const refresh = client.token();
+		await client.finish({ state: "login", code: "code" });
+		finishRefresh({ status: 401, headers: {}, bytes: new ArrayBuffer(0), text: "" });
+		await expect(refresh).rejects.toThrow("変更");
+		expect(await client.token()).toBe("new");
+	});
+
+	it("再ログインを準備している間も現在の認可のクライアントでトークンを更新する", async () => {
+		const { client, state, requests } = setup();
+		await client.begin();
+		await client.finish({ state: state.pending!.state, code: "code" });
+		state.tokens!.expiresAt = 0;
+		const refresh = client.token();
+		const login = client.begin();
+		expect(await refresh).toBe("oauth:secret");
+		expect(new URL(await login).searchParams.get("client_id")).toBe("client");
+		expect(
+			requests.filter((request) => request.url === metadata.registration_endpoint),
+		).toHaveLength(1);
+	});
+
+	it("コールバックの保存中にログアウトしたら認可コードを交換しない", async () => {
+		const { client, state, requests } = setup();
+		await client.begin();
+		const finish = client.finish({ state: state.pending!.state, code: "code" });
+		await client.logout();
+		await expect(finish).rejects.toThrow("変更");
+		expect(requests.some((request) => request.url === metadata.token_endpoint)).toBe(false);
+		expect(state.tokens).toBeUndefined();
+	});
+
+	it("トークンの保存中にログアウトしたら古いアクセストークンを返さない", async () => {
+		let onSave = async () => {};
+		const { client, state } = setup(() => onSave());
+		await client.begin();
+		await client.finish({ state: state.pending!.state, code: "code" });
+		state.tokens!.expiresAt = 0;
+		onSave = async () => {
+			onSave = async () => {};
+			await client.logout();
+		};
+		await expect(client.token()).rejects.toThrow("変更");
 		expect(state.tokens).toBeUndefined();
 	});
 });

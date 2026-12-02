@@ -22,7 +22,7 @@ export const tokenResponseSchema = v.object({
 });
 
 export class OAuthClient {
-	private refreshing?: Promise<string>;
+	private readonly refreshing = new WeakMap<NonNullable<AuthState["tokens"]>, Promise<string>>();
 	private generation = 0;
 
 	constructor(
@@ -33,23 +33,31 @@ export class OAuthClient {
 	) {}
 
 	async begin(): Promise<string> {
-		this.generation++;
-		const registration = await registerClient(this.origin, this.transport);
-		this.state.registration = registration;
-		this.state.pending = {
+		const generation = ++this.generation;
+		delete this.state.pending;
+		let registration = this.state.registration;
+		if (!this.state.tokens || !registration) {
+			registration = await registerClient(this.origin, this.transport);
+		}
+		const pending = {
 			state: generateRandomState(),
 			verifier: generateRandomCodeVerifier(),
 			createdAt: Date.now(),
 		};
+		const challenge = await calculatePKCECodeChallenge(pending.verifier);
+		this.checkGeneration(generation);
+		this.state.registration = registration;
+		this.state.pending = pending;
 		await this.save();
+		this.checkGeneration(generation);
 
 		const url = new URL(registration.metadata.authorization_endpoint);
 		url.search = new URLSearchParams({
 			response_type: "code",
 			client_id: registration.clientId,
 			redirect_uri: `${this.origin}/oauth/callback`,
-			state: this.state.pending.state,
-			code_challenge: await calculatePKCECodeChallenge(this.state.pending.verifier),
+			state: pending.state,
+			code_challenge: challenge,
 			code_challenge_method: "S256",
 			resource: registration.resource,
 		}).toString();
@@ -72,8 +80,10 @@ export class OAuthClient {
 			throw new Error(t(($) => $.errors.loginExpired));
 		}
 
+		const generation = this.generation;
 		delete this.state.pending;
 		await this.save();
+		this.checkGeneration(generation);
 
 		const isDenied = error !== undefined && error !== "";
 
@@ -100,14 +110,18 @@ export class OAuthClient {
 			return tokens.accessToken;
 		}
 
-		this.refreshing ??= this.exchange({
-			grant_type: "refresh_token",
-			refresh_token: tokens.refreshToken,
-		}).finally(() => {
-			this.refreshing = undefined;
-		});
+		let refreshing = this.refreshing.get(tokens);
+		if (!refreshing) {
+			refreshing = this.exchange({
+				grant_type: "refresh_token",
+				refresh_token: tokens.refreshToken,
+			}).finally(() => {
+				this.refreshing.delete(tokens);
+			});
+			this.refreshing.set(tokens, refreshing);
+		}
 
-		return await this.refreshing;
+		return await refreshing;
 	}
 
 	async logout(): Promise<void> {
@@ -115,6 +129,12 @@ export class OAuthClient {
 		delete this.state.tokens;
 		delete this.state.pending;
 		await this.save();
+	}
+
+	private checkGeneration(generation: number) {
+		if (generation !== this.generation) {
+			throw new Error(t(($) => $.errors.loginChanged));
+		}
 	}
 
 	private async exchange(parameters: Record<string, string>): Promise<string> {
@@ -125,6 +145,8 @@ export class OAuthClient {
 		}
 
 		const generation = this.generation;
+		const previousTokens = this.state.tokens;
+		const isRefresh = parameters["grant_type"] === "refresh_token";
 		const response = await this.transport({
 			url: registration.metadata.token_endpoint,
 			method: "POST",
@@ -141,13 +163,20 @@ export class OAuthClient {
 			);
 		});
 
-		if (generation !== this.generation) {
-			throw new Error(t(($) => $.errors.loginChanged));
+		if (isRefresh) {
+			if (previousTokens !== this.state.tokens) {
+				throw new Error(t(($) => $.errors.loginChanged));
+			}
+		} else {
+			this.checkGeneration(generation);
 		}
 
 		if (response.status !== 200) {
 			if (response.status === 400 || response.status === 401) {
-				await this.logout();
+				if (isRefresh) {
+					delete this.state.tokens;
+					await this.save();
+				}
 				throw new Error(t(($) => $.errors.sessionExpired));
 			}
 
@@ -155,18 +184,22 @@ export class OAuthClient {
 		}
 
 		const result = v.parse(tokenResponseSchema, JSON.parse(response.text));
-		const refreshToken = result.refresh_token ?? this.state.tokens?.refreshToken;
+		const refreshToken = result.refresh_token ?? parameters["refresh_token"];
 
 		if (refreshToken === undefined) {
 			throw new Error(t(($) => $.errors.missingRefreshToken));
 		}
 
-		this.state.tokens = {
+		const tokens = {
 			accessToken: result.access_token,
 			refreshToken,
 			expiresAt: Date.now() + result.expires_in * 1000,
 		};
+		this.state.tokens = tokens;
 		await this.save();
+		if (this.state.tokens !== tokens) {
+			throw new Error(t(($) => $.errors.loginChanged));
+		}
 
 		return result.access_token;
 	}
