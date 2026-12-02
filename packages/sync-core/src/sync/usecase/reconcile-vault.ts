@@ -67,7 +67,27 @@ export class ReconcileVault {
 			this.state.data.exclusions = snapshot.exclusions;
 		}, signal);
 
-		for (const remote of snapshot.files) {
+		const skipped = await this.receiveFiles(snapshot.files, snapshot, signal);
+		await this.serialize(() => this.removeDeletedFiles(snapshot), signal);
+		// A new file is skipped while a renamed or deleted file still holds its path, which is free by now.
+		await this.receiveFiles(skipped, snapshot, signal);
+
+		await this.serialize(async () => {
+			this.state.data.revision = Math.max(this.state.data.revision, snapshot.revision);
+			this.state.data.r2Revision = Math.max(this.state.data.r2Revision, snapshot.r2Revision);
+			await this.state.persist();
+		}, signal);
+	}
+
+	/** Returns the files that could not be applied. */
+	private async receiveFiles(
+		files: FileRecord[],
+		snapshot: Snapshot,
+		signal?: AbortSignal,
+	): Promise<FileRecord[]> {
+		const skipped: FileRecord[] = [];
+
+		for (const remote of files) {
 			const needed = await this.serialize(() => this.needsFetch(remote, snapshot), signal);
 			if (!needed) {
 				continue;
@@ -75,21 +95,19 @@ export class ReconcileVault {
 
 			// Fetch attachments outside the state queue so active editors keep working.
 			const fetched = await this.receive.fetch(remote.id);
-			await this.serialize(async () => {
+			const applied = await this.serialize(async () => {
 				if (this.hasPending(remote.id)) {
-					return;
+					return true;
 				}
 
-				await this.receive.run(fetched);
+				return await this.receive.run(fetched);
 			}, signal);
+			if (!applied) {
+				skipped.push(remote);
+			}
 		}
 
-		await this.serialize(async () => {
-			await this.removeDeletedFiles(snapshot);
-			this.state.data.revision = Math.max(this.state.data.revision, snapshot.revision);
-			this.state.data.r2Revision = Math.max(this.state.data.r2Revision, snapshot.r2Revision);
-			await this.state.persist();
-		}, signal);
+		return skipped;
 	}
 
 	private planInitial(snapshot: Snapshot): InitialPlan | undefined {
