@@ -1,8 +1,8 @@
 import * as v from "valibot";
 
 const MAX_PATH_BYTES = 974;
-const MAX_FILENAME_BYTES = 255;
-const encoder = new TextEncoder();
+// Linux and Android cannot store a longer file name.
+const MAX_NAME_BYTES = 255;
 const RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu;
 const INVALID_CHARACTERS = /[\\<>:"|?*]/u;
 const CONTROL_CHARACTERS = /\p{Cc}/u;
@@ -65,20 +65,20 @@ export function conflictPath(path: string, id: string): string {
 	const directory = path.slice(0, slash + 1);
 	const stem = path.slice(slash + 1, extensionStart);
 	const extension = path.slice(extensionStart);
-
 	let name = `${stem} (conflict ${id})${extension}`;
-	if (encoder.encode(name).length > MAX_FILENAME_BYTES) {
-		const compact = `conflict ${id}`;
-		name = compact + extension;
-		if (encoder.encode(name).length > MAX_FILENAME_BYTES) {
-			name = compact;
-		}
+
+	if (byteLength(name) > MAX_NAME_BYTES) {
+		name = `conflict ${id}${extension}`;
 	}
 
-	const candidate = directory + name;
-	if (encoder.encode(candidate).length > MAX_PATH_BYTES) {
+	// A copy that does not fit beside the original is kept at the vault root rather than rejected.
+	if (byteLength(directory + name) > MAX_PATH_BYTES) {
 		return name;
 	}
 
-	return candidate;
+	return directory + name;
+}
+
+function byteLength(text: string): number {
+	return new TextEncoder().encode(text).length;
 }

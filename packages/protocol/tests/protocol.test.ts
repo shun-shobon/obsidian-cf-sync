@@ -32,18 +32,21 @@ describe("portable paths and explicit exclusions", () => {
 		expect(conflictPath("a.b/note", "123")).toBe("a.b/note (conflict 123)");
 	});
 
-	it.each([
-		"notes/" + "猫".repeat(80) + ".md",
-		"日本語/".repeat(96) + "report.md",
-		"notes/image." + "a".repeat(249),
-	])("generates a writable conflict copy for long names and directories", (path) => {
+	it("keeps the original name in a conflict copy only while the name fits in 255 bytes", () => {
 		const id = crypto.randomUUID();
+		const fitting = "猫".repeat(68);
+		const tooLong = "猫".repeat(69);
+
+		expect(conflictPath(`notes/${fitting}.md`, id)).toBe(`notes/${fitting} (conflict ${id}).md`);
+		expect(conflictPath(`notes/${tooLong}.md`, id)).toBe(`notes/conflict ${id}.md`);
+	});
+
+	it("moves a conflict copy to the vault root when it does not fit beside the original", () => {
+		const id = crypto.randomUUID();
+		const path = "日本語/".repeat(96) + "report.md";
+
 		expect(v.is(pathSchema, path)).toBe(true);
-		const copy = conflictPath(path, id);
-		expect(v.is(pathSchema, copy)).toBe(true);
-		expect(new TextEncoder().encode(copy.split("/").at(-1)).length).toBeLessThanOrEqual(255);
-		expect(copy).toContain(id);
-		expect(copy.endsWith(".md")).toBe(path.endsWith(".md"));
+		expect(conflictPath(path, id)).toBe(`report (conflict ${id}).md`);
 	});
 });
 

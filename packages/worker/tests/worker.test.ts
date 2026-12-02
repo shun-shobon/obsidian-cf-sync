@@ -246,13 +246,15 @@ describe("Vault durable synchronization", () => {
 		expect([...s.objects.values()][0]).toMatch(/^base(?:AB|BA)$/u);
 	});
 
-	it("preserves both notes when a conflict suffix exceeds the R2 key limit", async () => {
+	it("preserves both notes when the conflict copy does not fit beside a long path", async () => {
 		const s = setup();
 		const path = "日本語/".repeat(96) + "report.md";
 		await s.operation(create(path, "first"));
+
 		const result = await s.operation(create(path, "second"));
-		expect(result.conflictReason).toBe("content-preserved");
 		await s.alarm();
+
+		expect(result.conflictReason).toBe("content-preserved");
 		expect(new Set(s.objects.values())).toEqual(new Set(["first", "second"]));
 	});
 
@@ -319,9 +321,9 @@ describe("Vault durable synchronization", () => {
 			basePathRevision: 1,
 			path: "folder/new.md",
 		});
+
 		await s.exclusions(["folder"]);
 		await s.alarm();
-
 
 		expect(s.objects.get(`vaults/${s.vaultId}/files/folder/new.md`)).toBe("safe");
 		expect(s.objects.has(`vaults/${s.vaultId}/files/old.md`)).toBe(false);
@@ -333,16 +335,14 @@ describe("Vault durable synchronization", () => {
 		await s.operation(create("unchanged.md", "safe"));
 		await s.alarm();
 		const put = vi.spyOn(s.env.BUCKET, "put");
+
 		await s.exclusions(["other"]);
 		await s.alarm();
-
 
 		expect(put).not.toHaveBeenCalled();
 		expect((await s.snapshot()).r2Revision).toBe(2);
 	});
 
-	it("does not remove the old R2 path until the new path is persisted", async () => {
-		const s = setup();
 	it("writes a file to R2 again when its path is no longer excluded", async () => {
 		const s = setup();
 		await s.operation(create("folder/a.md", "keep"));
@@ -357,6 +357,8 @@ describe("Vault durable synchronization", () => {
 		expect([...s.objects.values()]).toEqual(["keep"]);
 	});
 
+	it("does not remove the old R2 path until the new path is persisted", async () => {
+		const s = setup();
 		const op = create("old.md", "safe");
 		await s.operation(op);
 		await s.alarm();
