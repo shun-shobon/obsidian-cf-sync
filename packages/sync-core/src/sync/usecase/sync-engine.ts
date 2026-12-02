@@ -158,15 +158,7 @@ export class SyncEngine {
 				return undefined;
 			}
 
-			const doc = await this.documents.retain(file);
-			if (attach(doc)) {
-				return doc;
-			}
-
-			this.documents.release(doc);
-			this.documents.closeUnused(doc);
-
-			return undefined;
+			return await this.documents.attach(file, attach);
 		});
 	}
 

@@ -70,11 +70,23 @@ export class Documents {
 		this.queuedVectors.set(doc, Y.encodeStateVectorFromUpdate(update));
 	}
 
-	async retain(file: LocalFile): Promise<Y.Doc> {
+	async attach(file: LocalFile, attach: (doc: Y.Doc) => boolean): Promise<Y.Doc | undefined> {
 		const doc = await this.open(file);
 		this.references.set(doc, (this.references.get(doc) ?? 0) + 1);
 
-		return doc;
+		let attached = false;
+		try {
+			attached = attach(doc);
+			if (attached) {
+				return doc;
+			}
+			return undefined;
+		} finally {
+			if (!attached) {
+				this.release(doc);
+				this.closeUnused(doc);
+			}
+		}
 	}
 
 	/** Ends one editor's hold immediately; `closeUnused` runs later because queued work may still use the document. */

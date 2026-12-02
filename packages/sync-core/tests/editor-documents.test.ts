@@ -140,6 +140,19 @@ describe("documents held by an editor", () => {
 		});
 	});
 
+	it("keeps writing remote edits to disk when attaching the editor throws", async () => {
+		const { server, vault, engine } = await started();
+		await expect(
+			engine.ensureDoc("note.md", () => {
+				throw new Error("editor detached");
+			}),
+		).rejects.toThrow("editor detached");
+
+		await editRemotely(server, 4, " remote");
+		await engine.syncNow();
+		expect(vault.text("note.md")).toBe("base remote");
+	});
+
 	it("removes a remotely deleted file whose editor has not saved its sent text", async () => {
 		const { server, vault, store, engine, remote } = await started();
 		const doc = (await engine.ensureDoc("note.md", () => true))!;
