@@ -1,6 +1,5 @@
 import { fileKind } from "@cf-sync/protocol";
-import { EditorState } from "@codemirror/state";
-import type { Compartment, Extension } from "@codemirror/state";
+import type { Compartment } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { editorInfoField } from "obsidian";
 import type { Awareness } from "y-protocols/awareness";
@@ -8,8 +7,6 @@ import type * as Y from "yjs";
 
 import { collaborationExtension } from "./collaboration-extension";
 import { presenceExtension } from "./presence-extension";
-
-const detached: Extension = [];
 
 export interface EditorDocuments {
 	ensureDoc(path: string, attach: (doc: Y.Doc) => boolean): Promise<Y.Doc | undefined>;
@@ -59,8 +56,8 @@ export class EditorBinding {
 		this.running = undefined;
 	}
 
-	private currentPath(state = this.view.state) {
-		return state.field(editorInfoField, false)?.file?.path;
+	private currentPath() {
+		return this.view.state.field(editorInfoField, false)?.file?.path;
 	}
 
 	private unbind() {
@@ -68,11 +65,9 @@ export class EditorBinding {
 			return;
 		}
 
-		const oldDoc = this.doc;
-		if (this.slot.get(this.view.state) !== detached) {
-			this.view.dispatch({ effects: this.slot.reconfigure(detached) });
-		}
-		this.boundEngine?.releaseDoc(oldDoc);
+		// The document stays recorded until the dispatch succeeds, so destroy() still releases it.
+		this.view.dispatch({ effects: this.slot.reconfigure([]) });
+		this.boundEngine?.releaseDoc(this.doc);
 		this.doc = undefined;
 		this.boundEngine = undefined;
 	}
@@ -106,16 +101,11 @@ export class EditorBinding {
 
 		this.view.dispatch({
 			effects: this.slot.reconfigure([
-				EditorState.transactionExtender.of((transaction) => {
-					if (this.currentPath(transaction.state) !== path) {
-						return { effects: this.slot.reconfigure(detached) };
-					}
-					return null;
-				}),
 				collaborationExtension(doc, engine.getAwareness(doc)),
 				presenceExtension(doc, engine),
 			]),
 		});
+		// Set after the dispatch: if it throws, this pane never bound the document and must not release it.
 		this.doc = doc;
 		this.boundEngine = engine;
 
@@ -127,7 +117,7 @@ export class EditorBinding {
 			return false;
 		}
 
-		if (path !== this.path || this.slot.get(this.view.state) === detached) {
+		if (path !== this.path) {
 			return false;
 		}
 
