@@ -25,7 +25,7 @@ export function errorResponse(error: unknown): Response {
 		return Response.json({ error: error.message }, { status: 400 });
 	}
 
-	console.error({ event: "http.request.failed" });
+	console.error(error);
 
 	return Response.json({ error: "Internal server error" }, { status: 500 });
 }

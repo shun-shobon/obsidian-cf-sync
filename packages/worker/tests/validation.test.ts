@@ -45,16 +45,15 @@ describe("account request validation", () => {
 		expect(await persisted.json()).toEqual([{ id, name: "Laptop", revoked: false }]);
 	});
 
-	it("rejects malformed JSON without logging request contents", async () => {
+	it("rejects malformed JSON as invalid input without logging it", async () => {
 		const app = createAccount();
 		const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-		try {
-			const response = await app.request("/devices", { method: "POST", body: "private-request" });
-			expect(response.status).toBe(400);
-			expect(logged).not.toHaveBeenCalled();
-		} finally {
-			logged.mockRestore();
-		}
+
+		const response = await app.request("/devices", { method: "POST", body: "private-request" });
+
+		expect(response.status).toBe(400);
+		expect(logged).not.toHaveBeenCalled();
+		logged.mockRestore();
 	});
 
 	it("rejects malformed device IDs before calling the account", async () => {

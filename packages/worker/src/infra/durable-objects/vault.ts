@@ -164,6 +164,7 @@ export class Vault extends DurableObject<Env> {
 
 			await this.serial(() => this.applySocketOperation(ws, message.operation));
 		} catch {
+			// The error is not logged: validation and JSON errors quote the rejected message.
 			console.error({ event: "websocket.message.rejected" });
 			this.sockets.disconnect(ws, 1008, "Invalid or rejected sync message");
 		}

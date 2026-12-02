@@ -33,9 +33,9 @@ export class FlushVault {
 				await this.collectBlobsIfDue();
 				await this.maintenance.schedule();
 			});
-		} catch {
+		} catch (error) {
 			// Not rethrown: runtime alarm retries stop after six attempts and would race the alarm set by retry().
-			console.error({ event: "vault.maintenance.failed" });
+			console.error({ event: "vault.maintenance.failed", error: errorMessage(error) });
 			await this.serial(() => this.maintenance.retry());
 		}
 	}
@@ -137,4 +137,12 @@ export class FlushVault {
 		const nextExpiry = await this.archive.collectUnreferenced(meta.vaultId, referenced);
 		await this.maintenance.complete("blobs", nextExpiry);
 	}
+}
+
+function errorMessage(error: unknown): string {
+	if (error instanceof Error) {
+		return error.message;
+	}
+
+	return String(error);
 }
