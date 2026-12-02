@@ -69,11 +69,11 @@ export class EditorBinding {
 		}
 
 		const oldDoc = this.doc;
-		this.doc = undefined;
 		if (this.slot.get(this.view.state) !== detached) {
 			this.view.dispatch({ effects: this.slot.reconfigure(detached) });
 		}
 		this.boundEngine?.releaseDoc(oldDoc);
+		this.doc = undefined;
 		this.boundEngine = undefined;
 	}
 
@@ -104,8 +104,6 @@ export class EditorBinding {
 			return false;
 		}
 
-		this.doc = doc;
-		this.boundEngine = engine;
 		this.view.dispatch({
 			effects: this.slot.reconfigure([
 				EditorState.transactionExtender.of((transaction) => {
@@ -118,6 +116,8 @@ export class EditorBinding {
 				presenceExtension(doc, engine),
 			]),
 		});
+		this.doc = doc;
+		this.boundEngine = engine;
 
 		return true;
 	}
