@@ -31,6 +31,20 @@ describe("portable paths and explicit exclusions", () => {
 		expect(conflictPath("a.b/note.md", "123")).toBe("a.b/note (conflict 123).md");
 		expect(conflictPath("a.b/note", "123")).toBe("a.b/note (conflict 123)");
 	});
+
+	it.each([
+		"notes/" + "猫".repeat(80) + ".md",
+		"日本語/".repeat(96) + "report.md",
+		"notes/image." + "a".repeat(249),
+	])("generates a writable conflict copy for long names and directories", (path) => {
+		const id = crypto.randomUUID();
+		expect(v.is(pathSchema, path)).toBe(true);
+		const copy = conflictPath(path, id);
+		expect(v.is(pathSchema, copy)).toBe(true);
+		expect(new TextEncoder().encode(copy.split("/").at(-1)).length).toBeLessThanOrEqual(255);
+		expect(copy).toContain(id);
+		expect(copy.endsWith(".md")).toBe(path.endsWith(".md"));
+	});
 });
 
 describe("wire encoding", () => {

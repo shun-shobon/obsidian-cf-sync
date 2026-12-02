@@ -246,6 +246,16 @@ describe("Vault durable synchronization", () => {
 		expect([...s.objects.values()][0]).toMatch(/^base(?:AB|BA)$/u);
 	});
 
+	it("preserves both notes when a conflict suffix exceeds the R2 key limit", async () => {
+		const s = setup();
+		const path = "日本語/".repeat(96) + "report.md";
+		await s.operation(create(path, "first"));
+		const result = await s.operation(create(path, "second"));
+		expect(result.conflictReason).toBe("content-preserved");
+		await s.alarm();
+		expect(new Set(s.objects.values())).toEqual(new Set(["first", "second"]));
+	});
+
 	it("protects same-path creation, case collisions, stale moves and edits after deletion", async () => {
 		const s = setup();
 		const a = create("A.md", "first");

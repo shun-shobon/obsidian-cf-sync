@@ -1,6 +1,8 @@
 import * as v from "valibot";
 
 const MAX_PATH_BYTES = 974;
+const MAX_FILENAME_BYTES = 255;
+const encoder = new TextEncoder();
 const RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu;
 const INVALID_CHARACTERS = /[\\<>:"|?*]/u;
 const CONTROL_CHARACTERS = /\p{Cc}/u;
@@ -60,8 +62,23 @@ export function conflictPath(path: string, id: string): string {
 		extensionStart = dot;
 	}
 
-	const stem = path.slice(0, extensionStart);
+	const directory = path.slice(0, slash + 1);
+	const stem = path.slice(slash + 1, extensionStart);
 	const extension = path.slice(extensionStart);
 
-	return `${stem} (conflict ${id})${extension}`;
+	let name = `${stem} (conflict ${id})${extension}`;
+	if (encoder.encode(name).length > MAX_FILENAME_BYTES) {
+		const compact = `conflict ${id}`;
+		name = compact + extension;
+		if (encoder.encode(name).length > MAX_FILENAME_BYTES) {
+			name = compact;
+		}
+	}
+
+	const candidate = directory + name;
+	if (encoder.encode(candidate).length > MAX_PATH_BYTES) {
+		return name;
+	}
+
+	return candidate;
 }
