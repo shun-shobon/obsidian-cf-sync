@@ -109,11 +109,19 @@ export class ReconcileVault {
 		return skipped;
 	}
 
-	/** Local changes under an exclusion are ignored while it applies, so the vault is scanned once one is lifted. */
 	private async applyExclusions(exclusions: string[]): Promise<void> {
 		const lifted = this.state.data.exclusions.some((path) => !exclusions.includes(path));
 		this.state.data.exclusions = exclusions;
 
+		// Captured before this device knew of the exclusion. Kept queued, they would count as unsent for good.
+		const unsent = this.state.data.files.filter(
+			(file) => file.revision === 0 && isExcluded(file.path, exclusions),
+		);
+		if (unsent.length > 0) {
+			await this.forgetUnsent(unsent);
+		}
+
+		// Local changes under an exclusion were ignored while it applied.
 		if (lifted) {
 			await this.changes.scan();
 		}

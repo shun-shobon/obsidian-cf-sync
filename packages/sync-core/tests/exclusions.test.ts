@@ -17,19 +17,20 @@ afterEach(async () => {
 
 function client(server: Server, vault: Vault) {
 	const statuses: SyncStatus[] = [];
+	const store = new Store();
 	const engine = new SyncEngine({
 		deviceId: crypto.randomUUID(),
 		deviceName: "Test device",
 		vault,
 		api: server.api,
-		store: new Store(),
+		store,
 		onStatus: (status) => statuses.push(status),
 		onConflict() {},
 		confirmInitial: async () => true,
 	});
 	engines.push(engine);
 
-	return { engine, statuses };
+	return { engine, statuses, store };
 }
 
 function remotePaths(server: Server) {
@@ -51,5 +52,21 @@ describe("shared exclusions", () => {
 		await engine.syncNow();
 
 		expect(remotePaths(server)).toEqual(["skip/new.md"]);
+	});
+
+	it("drops what a first connection queued for files under an exclusion", async () => {
+		const server = new Server();
+		const vault = new Vault();
+		server.exclusions = ["skip"];
+		await vault.write("skip/private.md", encode("private"));
+		await vault.write("skip/image.png", new Uint8Array([1, 2, 3]));
+		const { engine, statuses, store } = client(server, vault);
+
+		await engine.start();
+
+		expect(statuses.at(-1)).toMatchObject({ phase: "synced", pending: 0 });
+		expect(store.state!.pending).toEqual([]);
+		expect([...store.data.keys()]).toEqual([]);
+		expect(remotePaths(server)).toEqual([]);
 	});
 });
