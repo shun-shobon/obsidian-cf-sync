@@ -48,16 +48,6 @@ export class BlobStorage {
 		body: ReadableStream<Uint8Array> | null,
 		sizeHeader: string | null,
 	): Promise<BlobRef> {
-		const previous = await this.bucket.head(this.key(key));
-
-		if (previous) {
-			if (previous.customMetadata?.["digest"] !== expected) {
-				throw new ApplicationError("conflict", "Blob id reused with different content");
-			}
-
-			return { key, size: previous.size, digest: expected };
-		}
-
 		if (!body) {
 			throw new ApplicationError("invalid-input", "Missing body");
 		}
@@ -70,7 +60,11 @@ export class BlobStorage {
 		const object = await this.store(key, expected, body, length);
 
 		if (!object) {
-			throw new ApplicationError("conflict", "Blob was uploaded concurrently");
+			const previous = await this.bucket.head(this.key(key));
+			if (previous?.customMetadata?.["digest"] !== expected || previous.size !== length) {
+				throw new ApplicationError("conflict", "Blob id reused with different content");
+			}
+			return { key, size: previous.size, digest: expected };
 		}
 
 		return { key, size: object.size, digest: expected };
