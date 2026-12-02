@@ -115,7 +115,7 @@ export class SendPending {
 
 	private async send({ operation, local }: Claimed, signal?: AbortSignal): Promise<void> {
 		// Network and attachment transfers never hold the local state queue.
-		await this.uploadContent(operation);
+		await this.uploadContent(operation, signal);
 		// An upload can outlive its connection, which must not send the operation any more.
 		signal?.throwIfAborted();
 		const result = await this.operate(operation);
@@ -129,7 +129,7 @@ export class SendPending {
 		}, signal);
 	}
 
-	private async uploadContent(operation: Operation): Promise<void> {
+	private async uploadContent(operation: Operation, signal?: AbortSignal): Promise<void> {
 		if (!("content" in operation) || operation.content.kind !== "blob") {
 			return;
 		}
@@ -140,6 +140,8 @@ export class SendPending {
 			throw new Error(t(($) => $.errors.missingAttachment));
 		}
 
+		// Reading a large attachment takes long enough for a pause to arrive, which must stop the upload from starting.
+		signal?.throwIfAborted();
 		await this.api.upload(blob.key, bytes, blob.digest);
 	}
 
