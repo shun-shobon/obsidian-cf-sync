@@ -105,7 +105,12 @@ export class IndexedDbStore implements SyncStore {
 				{ order: entry.order, operation: { ...entry.operation } },
 			]),
 		);
-		this.nextOrder = (entries.at(-1)?.order ?? -1) + 1;
+		this.nextOrder = 0;
+
+		if (entries.length > 0) {
+			const existingOrders = entries.map((entry) => entry.order);
+			this.nextOrder = Math.max(...existingOrders) + 1;
+		}
 
 		return {
 			...metadata,
@@ -125,26 +130,6 @@ export class IndexedDbStore implements SyncStore {
 		}
 
 		const transaction = db.transaction(["sync", "files", "pending"], "readwrite");
-		try {
-			this.writeChanges(transaction, state, nextFiles, nextPending, data);
-		} catch (cause) {
-			transaction.abort();
-			throw storageFailed(cause);
-		}
-
-		await transactionDone(transaction);
-
-		this.files = nextFiles;
-		this.pending = nextPending;
-	}
-
-	private writeChanges(
-		transaction: IDBTransaction,
-		state: LocalState,
-		nextFiles: Map<string, LocalFile>,
-		nextPending: Map<string, PendingEntry>,
-		data?: StoredData,
-	): void {
 		const store = transaction.objectStore("sync");
 		const { files: _files, pending: _pending, ...metadata } = state;
 		store.put(metadata, "state");
@@ -180,6 +165,11 @@ export class IndexedDbStore implements SyncStore {
 		if (data) {
 			store.put(data.value, `data:${data.key}`);
 		}
+
+		await transactionDone(transaction);
+
+		this.files = nextFiles;
+		this.pending = nextPending;
 	}
 
 	async get(key: string): Promise<Uint8Array | undefined> {

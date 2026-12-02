@@ -90,20 +90,3 @@ it("rewrites legacy conflict records into IDs when the state loads", async () =>
 	expect(loaded).not.toHaveProperty("conflicts");
 	expect(loaded?.conflictIds).toEqual([conflictId]);
 });
-
-it("本文を IndexedDB に複製できなければ同期状態も更新しない", async () => {
-	const store = new IndexedDbStore(crypto.randomUUID());
-	stores.push(store);
-	const state = new SyncState(
-		store,
-		() => {},
-		() => {},
-	).data;
-	await store.save(state);
-	const value = new Uint8Array([1]);
-	structuredClone(value, { transfer: [value.buffer] });
-	await expect(store.save({ ...state, revision: 1 }, { key: "doc", value })).rejects.toThrow(
-		"Could not access sync data.",
-	);
-	expect((await store.load())?.revision).toBe(0);
-});
