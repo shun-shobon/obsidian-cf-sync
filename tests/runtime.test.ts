@@ -7,8 +7,9 @@ import type {
 	BlobRef,
 	ServerMessage,
 } from "@cf-sync/protocol";
+import { ConnectionError } from "@cf-sync/sync-core/domain/connection-error";
 import { toUint8Array, fromUint8Array } from "js-base64";
-import { assert, describe, expect, it } from "vitest";
+import { assert, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 
 import {
@@ -379,6 +380,40 @@ describe("client engine against the real DO", () => {
 		} finally {
 			await left.engine.dispose();
 			await right.engine.dispose();
+		}
+	}, 30_000);
+
+	it("keeps a note put back after its deletion reached the server as a recovery copy", async () => {
+		const { mf } = await start();
+		const { engine, vault, api } = await createRuntimeClient(mf, { "note.md": "base" });
+
+		try {
+			await engine.start();
+			const operate = api.operate.bind(api);
+			const responseLost = new Promise<void>((resolve) => {
+				vi.spyOn(api, "operate").mockImplementationOnce(async (operation) => {
+					await operate(operation);
+					resolve();
+					throw new ConnectionError("response lost");
+				});
+			});
+			await vault.remove("note.md");
+			await engine.captureDelete("note.md");
+			await responseLost;
+			expect((await api.snapshot()).files).toEqual([]);
+
+			await vault.write("note.md", new TextEncoder().encode("base"));
+			await engine.capture("note.md");
+			await engine.refresh();
+
+			const { files } = await api.snapshot();
+			expect(files).toHaveLength(1);
+			expect(files[0]!.conflict).toBe(true);
+			expect(plain(await document(mf, files[0]!.id))).toBe("base");
+			expect([...vault.files.keys()]).toEqual([files[0]!.path]);
+			expect(vault.text(files[0]!.path)).toBe("base");
+		} finally {
+			await engine.dispose();
 		}
 	}, 30_000);
 });

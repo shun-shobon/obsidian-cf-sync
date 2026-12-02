@@ -10,7 +10,7 @@ import type { LocalFile } from "../domain/sync-state";
 import type { StoredData } from "../ports/sync-store";
 import type { VaultPort } from "../ports/vault-port";
 import type { BorrowedDoc, Documents } from "../service/documents";
-import { appendContent, contentOperation } from "../service/pending-operations";
+import { appendContent, contentOperation, withdrawDeletion } from "../service/pending-operations";
 import type { SyncState } from "../service/sync-state";
 import { replaceText } from "../service/text";
 
@@ -125,12 +125,39 @@ export class LocalChanges {
 
 		const bytes = await this.vault.read(path);
 		const hash = await digest(bytes);
-		if (known && (await this.reconcileDiskBaseline(known, hash))) {
-			return;
+		if (known) {
+			const resend = await this.cancelDeletion(known);
+			if (!resend && (await this.reconcileDiskBaseline(known, hash))) {
+				return;
+			}
 		}
 
 		const file = known ?? this.addFile(path, hash);
 		await this.captureContent(file, bytes, hash);
+	}
+
+	/**
+	 * A file found at its path is not deleted after all, so a deletion still in the queue is taken back.
+	 * Returns true when the content has to be sent even if it is unchanged.
+	 */
+	private async cancelDeletion(file: LocalFile): Promise<boolean> {
+		const deletion = withdrawDeletion(this.state.data, file.id);
+		if (!deletion) {
+			return false;
+		}
+
+		if (deletion.sent) {
+			// The server may have deleted the file anyway. It keeps an edit to a deleted file as a recovery copy,
+			// so none of the content counts as sent any more.
+			file.digest = "";
+
+			return true;
+		}
+
+		await this.state.persist();
+		this.onQueued();
+
+		return false;
 	}
 
 	private async reconcileDiskBaseline(file: LocalFile, hash: string): Promise<boolean> {

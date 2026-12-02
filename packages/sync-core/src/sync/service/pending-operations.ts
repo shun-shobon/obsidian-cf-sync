@@ -42,6 +42,23 @@ export function appendContent(state: LocalState, operation: Operation): void {
 	state.pending.push(operation);
 }
 
+/**
+ * Takes back a deletion that still waits in the queue. `sent` tells that the server may have applied it anyway,
+ * which the caller makes up for by sending the file's content again.
+ */
+export function withdrawDeletion(state: LocalState, fileId: string): { sent: boolean } | undefined {
+	const deletion = state.pending.find((op) => op.fileId === fileId && op.type === "delete");
+	if (!deletion) {
+		return undefined;
+	}
+
+	const sent = state.attempted.includes(deletion.opId);
+	state.pending = state.pending.filter((op) => op !== deletion);
+	state.attempted = state.attempted.filter((opId) => opId !== deletion.opId);
+
+	return { sent };
+}
+
 function lastFileOperation(pending: Operation[], fileId: string): Operation | undefined {
 	for (let index = pending.length - 1; index >= 0; index--) {
 		const candidate = pending[index];
