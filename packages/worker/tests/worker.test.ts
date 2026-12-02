@@ -307,7 +307,7 @@ describe("Vault durable synchronization", () => {
 		expect([...s.objects.values()]).toEqual(["keep"]);
 	});
 
-	it("flushes an accepted move even when its destination is excluded before the alarm", async () => {
+	it("writes an accepted move to R2 when its destination is excluded before the alarm", async () => {
 		const s = setup();
 		const op = create("old.md", "safe");
 		await s.operation(op);
@@ -322,12 +322,13 @@ describe("Vault durable synchronization", () => {
 		await s.exclusions(["folder"]);
 		await s.alarm();
 
+
 		expect(s.objects.get(`vaults/${s.vaultId}/files/folder/new.md`)).toBe("safe");
 		expect(s.objects.has(`vaults/${s.vaultId}/files/old.md`)).toBe(false);
 		expect((await s.snapshot()).r2Revision).toBe(3);
 	});
 
-	it("does not rewrite unaffected R2 objects after exclusion changes", async () => {
+	it("does not rewrite R2 objects that an exclusion change leaves included", async () => {
 		const s = setup();
 		await s.operation(create("unchanged.md", "safe"));
 		await s.alarm();
@@ -335,12 +336,27 @@ describe("Vault durable synchronization", () => {
 		await s.exclusions(["other"]);
 		await s.alarm();
 
+
 		expect(put).not.toHaveBeenCalled();
 		expect((await s.snapshot()).r2Revision).toBe(2);
 	});
 
 	it("does not remove the old R2 path until the new path is persisted", async () => {
 		const s = setup();
+	it("writes a file to R2 again when its path is no longer excluded", async () => {
+		const s = setup();
+		await s.operation(create("folder/a.md", "keep"));
+		await s.exclusions(["folder"]);
+		await s.alarm();
+		// Flushes deployed before 2026-12 left a file excluded before the alarm out of R2.
+		s.objects.clear();
+
+		await s.exclusions([]);
+		await s.alarm();
+
+		expect([...s.objects.values()]).toEqual(["keep"]);
+	});
+
 		const op = create("old.md", "safe");
 		await s.operation(op);
 		await s.alarm();

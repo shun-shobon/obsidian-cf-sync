@@ -128,9 +128,14 @@ export class VaultRepository {
 			await tx.put("meta", meta);
 			await this.maintenance.request("flush", tx);
 
-			for (const item of await this.files(tx)) {
-				if (isExcluded(item.file.path, previous) && !isExcluded(item.file.path, exclusions)) {
-					await tx.put(`dirty:${item.file.path}`, meta.revision);
+			for (const { file } of await this.files(tx)) {
+				const wasExcluded = isExcluded(file.path, previous);
+				const excluded = isExcluded(file.path, meta.exclusions);
+
+				// Flushes deployed before 2026-12 skipped excluded paths and still cleared their dirty marks,
+				// so the R2 object of a file that becomes included again can be stale.
+				if (wasExcluded && !excluded) {
+					await tx.put(`dirty:${file.path}`, meta.revision);
 				}
 			}
 		});

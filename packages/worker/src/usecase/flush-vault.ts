@@ -7,9 +7,9 @@ import type { VaultSockets } from "../infra/vault-sockets";
 
 interface FlushSnapshot {
 	meta: VaultMeta;
-	deletes: string[];
-	paths: string[];
+	dirtyPaths: string[];
 	writes: StoredFile[];
+	deletedPaths: string[];
 }
 
 export class FlushVault {
@@ -49,31 +49,31 @@ export class FlushVault {
 
 		const meta = await this.repository.meta();
 		const files = await this.repository.files();
-		const byPath = new Map(files.map((stored) => [stored.file.path, stored]));
-		const deletes: string[] = [];
-		const paths = await this.repository.dirtyPaths();
+		const dirtyPaths = await this.repository.dirtyPaths();
+		const filesByPath = new Map(files.map((stored) => [stored.file.path, stored]));
 		const writes: StoredFile[] = [];
+		const deletedPaths: string[] = [];
 
-		for (const path of paths) {
-			const stored = byPath.get(path);
+		// Exclusions are not checked: skipping a path excluded after a move was accepted
+		// would delete the old object without writing the new one.
+		for (const path of dirtyPaths) {
+			const stored = filesByPath.get(path);
 
 			if (stored) {
 				writes.push(stored);
 			} else {
-				deletes.push(path);
+				deletedPaths.push(path);
 			}
 		}
 
-		return { meta, deletes, paths, writes };
+		return { meta, dirtyPaths, writes, deletedPaths };
 	}
 
 	private async flush(snapshot: FlushSnapshot): Promise<void> {
 		const written = await this.writeFiles(snapshot.meta, snapshot.writes);
 
 		if (written) {
-			for (const path of snapshot.deletes) {
-				await this.archive.delete(snapshot.meta.vaultId, path);
-			}
+			await this.deleteFiles(snapshot.meta, snapshot.deletedPaths);
 		}
 
 		await this.serial(() => this.finish(snapshot, written));
@@ -83,7 +83,7 @@ export class FlushVault {
 		const { revision } = snapshot.meta;
 
 		if (written) {
-			await this.repository.markFlushed(revision, snapshot.paths);
+			await this.repository.markFlushed(revision, snapshot.dirtyPaths);
 			this.sockets.broadcast({ type: "r2", revision });
 		}
 
@@ -136,6 +136,12 @@ export class FlushVault {
 
 		const nextExpiry = await this.archive.collectUnreferenced(meta.vaultId, referenced);
 		await this.maintenance.complete("blobs", nextExpiry);
+	}
+
+	private async deleteFiles(meta: VaultMeta, paths: string[]): Promise<void> {
+		for (const path of paths) {
+			await this.archive.delete(meta.vaultId, path);
+		}
 	}
 }
 
