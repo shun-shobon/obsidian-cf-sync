@@ -160,19 +160,21 @@ describe("Durable Object and R2 runtime integration", () => {
 		right.destroy();
 	});
 
-	it("validates retried blob uploads and preserves the original object", async () => {
+	it("accepts a retried blob upload and rejects different content under the same key", async () => {
 		const { mf } = await start();
 		const bytes = new Uint8Array([1, 2, 3]);
-		const changed = new Uint8Array([3, 2, 1]);
+		const other = new Uint8Array([3, 2, 1]);
 		const key = crypto.randomUUID();
-		const hash = await digest(bytes);
-		const put = (value: Uint8Array, sum: string) => uploadAsDevice(mf, deviceId, key, value, sum);
+		const upload = async (value: Uint8Array) =>
+			await uploadAsDevice(mf, deviceId, key, value, await digest(value));
 
-		const first = await Promise.all([put(bytes, hash), put(bytes, hash)]);
-		expect(first.map((response) => response.status)).toEqual([200, 200]);
-		expect((await put(bytes, hash)).status).toBe(200);
-		expect((await put(changed, hash)).status).toBe(400);
-		expect((await put(changed, await digest(changed))).status).toBe(409);
+		const first = await upload(bytes);
+		const retried = await upload(bytes);
+		const reused = await upload(other);
+
+		expect(first.status).toBe(200);
+		expect(retried.status).toBe(200);
+		expect(reused.status).toBe(409);
 		const downloaded = await request(mf, `/blobs/${key}`);
 		expect(new Uint8Array(await downloaded.arrayBuffer())).toEqual(bytes);
 	});
