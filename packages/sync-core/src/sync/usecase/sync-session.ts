@@ -77,6 +77,10 @@ export class SyncSession {
 		);
 	}
 
+	/**
+	 * Runs changes to the local state one at a time. Work whose `signal` aborts while it waits is rejected
+	 * instead of started; work that has started always finishes, so a disk write is never abandoned halfway.
+	 */
 	readonly enqueue = <T>(work: () => T | Promise<T>, signal?: AbortSignal): Promise<T> => {
 		const result = this.serial.then(() => {
 			signal?.throwIfAborted();

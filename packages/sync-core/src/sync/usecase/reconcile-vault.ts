@@ -38,10 +38,10 @@ export class ReconcileVault {
 	/**
 	 * The confirmation and downloads run outside the state queue so editors and captures keep working,
 	 * which means every queued step must recheck what it planned against the current state.
+	 * Returns false when the user declines to keep both versions of the colliding files.
 	 */
 	async initialize(snapshot: Snapshot, signal?: AbortSignal): Promise<boolean> {
 		const plan = await this.serialize(() => this.planInitial(snapshot), signal);
-		signal?.throwIfAborted();
 		if (!plan) {
 			return true;
 		}
@@ -51,8 +51,6 @@ export class ReconcileVault {
 		}
 
 		for (const identical of plan.identical) {
-			signal?.throwIfAborted();
-
 			const fetched = await this.receive.fetch(identical.remote.id);
 			await this.serialize(() => this.adoptIdentical(identical, fetched), signal);
 		}

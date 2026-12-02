@@ -1,39 +1,45 @@
 import { isExcluded } from "@cf-sync/protocol";
+import type { Operation, OperationResult } from "@cf-sync/protocol";
 import type * as Y from "yjs";
 
 import { ConnectionError } from "../../domain/connection-error";
 import { DocumentNotFoundError } from "../../domain/document-not-found-error";
 import type { LocalFile } from "../domain/sync-state";
-import type { Documents } from "../service/documents";
 import { isTextEdit } from "../service/pending-operations";
 import { Presence } from "../service/presence";
 import { SyncConnection } from "../service/sync-connection";
 import type { SyncNotification } from "../service/sync-connection";
 import { SyncScheduler } from "../service/sync-scheduler";
 import type { SyncState } from "../service/sync-state";
+import { EditorDocuments } from "./editor-documents";
+import type { ChangeNotification } from "./receive-file";
 import type { SendPending } from "./send-pending";
 import type { SyncOptions } from "./sync-options";
 import { SyncSession } from "./sync-session";
 
+/**
+ * `starting` → `connecting` → `ready` leads to a working connection. `offline` reconnects by itself,
+ * `error` and `paused` wait for the user, and `disposed` is final.
+ */
 type Lifecycle =
-	| { phase: "preparing" | "ready" | "paused" | "disposed" }
+	| { phase: "starting" | "connecting" | "ready" | "paused" | "disposed" }
 	| { phase: "offline" | "error"; error: unknown };
 
 export class SyncEngine {
 	private readonly session: SyncSession;
 	private readonly sendPending: SendPending;
-	private lifecycle: Lifecycle = { phase: "preparing" };
 	private readonly connection: SyncConnection;
 	private readonly presence: Presence;
+	private readonly editors: EditorDocuments;
 	private readonly scheduler = new SyncScheduler(() => this.runScheduled());
+	private lifecycle: Lifecycle = { phase: "starting" };
 	private needsReconcile = false;
-	private running: { signal: AbortSignal; task: Promise<void> } | undefined;
-	private readonly incomingTasks = new Set<Promise<void>>();
+	private fullSync: { signal: AbortSignal; task: Promise<void> } | undefined;
+	private readonly incoming = new Set<Promise<void>>();
 
 	constructor(private readonly options: SyncOptions) {
-		const { api } = options;
 		this.connection = new SyncConnection(
-			api,
+			options.api,
 			(message) => this.receive(message),
 			(error) => this.failed(error),
 		);
@@ -53,73 +59,65 @@ export class SyncEngine {
 			onConflict: options.onConflict,
 			onEdit: (file, doc) => this.editorChanged(file, doc),
 			onRemap: (doc, fileId) => this.presence.remapDoc(doc, fileId),
-			onQueued: () => this.queued(),
+			onQueued: () => this.reportStatus(),
 			confirmInitial: options.confirmInitial,
 		});
 		this.sendPending = this.session.createSender(
-			(operation) => {
-				if (isTextEdit(operation)) {
-					return this.connection.operate(operation);
-				}
-				return api.operate(operation);
-			},
-			(operation, result) => {
-				if (result.conflict || !isTextEdit(operation)) {
-					this.requestReconcile();
-				}
-			},
+			(operation) => this.operate(operation),
+			(operation, result) => this.acknowledged(operation, result),
 		);
+		this.editors = new EditorDocuments(this.session, this.presence);
 	}
 
 	private get state(): SyncState {
 		return this.session.state;
 	}
 
-	private get documents(): Documents {
-		return this.session.documents;
-	}
-
-	private get active(): boolean {
+	/** Nothing is sent or received in these phases until the user resumes or refreshes. */
+	private get stopped(): boolean {
 		const { phase } = this.lifecycle;
-		return phase === "preparing" || phase === "ready" || phase === "offline";
+
+		return phase === "paused" || phase === "error" || phase === "disposed";
 	}
 
 	async start(): Promise<void> {
 		await this.session.enqueue(async () => {
-			if (this.active) {
-				this.state.emit("starting");
-			}
+			this.reportStatus();
 			await this.state.load();
 			await this.session.recoverLocalChanges();
-			if (this.lifecycle.phase === "paused") {
-				this.state.emit("paused");
-			}
+			// The first report was made before the stored counts were loaded.
+			this.reportStatus();
 		});
 		await this.syncNow();
 	}
 
 	pause(): void {
-		if (this.lifecycle.phase !== "disposed") {
-			this.disconnect({ phase: "paused" });
-			this.state.emit("paused");
+		if (this.lifecycle.phase === "disposed") {
+			return;
 		}
+
+		this.disconnect({ phase: "paused" });
+		this.reportStatus();
 	}
 
 	async resume(): Promise<void> {
 		if (this.lifecycle.phase === "paused") {
-			this.lifecycle = { phase: "preparing" };
+			this.lifecycle = { phase: "connecting" };
 		}
 		await this.refresh();
 	}
 
+	/** Replaces the connection and rescans the vault for changes whose events never arrived. */
 	async refresh(): Promise<void> {
-		if (this.lifecycle.phase === "paused" || this.lifecycle.phase === "disposed") {
+		const { phase } = this.lifecycle;
+		if (phase === "paused" || phase === "disposed") {
 			return;
 		}
 
-		this.disconnect({ phase: "preparing" });
+		this.disconnect({ phase: "connecting" });
 		const { signal } = this.connection;
 		await this.session.enqueue(async () => {
+			// A refresh overtaken while it waited leaves the scan to its successor.
 			if (!signal.aborted) {
 				await this.session.recoverLocalChanges();
 			}
@@ -128,71 +126,248 @@ export class SyncEngine {
 	}
 
 	async dispose(): Promise<void> {
-		this.disconnect({ phase: "disposed" });
-		this.state.emit("paused");
-		await this.running?.task;
-		await Promise.all(this.incomingTasks);
+		this.pause();
+		this.lifecycle = { phase: "disposed" };
+		await this.fullSync?.task;
+		await Promise.all(this.incoming);
 		await this.session.idle();
 		this.presence.dispose();
 		this.session.dispose();
 		this.options.store.close();
 	}
 
-	getDoc(path: string): Y.Doc | undefined {
-		const file = this.syncedFileByPath(path);
-		if (!file) {
-			return undefined;
+	/** Reconciles the whole vault with the server. Calls made while a sync runs on the same connection share it. */
+	syncNow(): Promise<void> {
+		if (this.stopped) {
+			return Promise.resolve();
 		}
 
-		return this.documents.get(file.id);
-	}
+		const { signal } = this.connection;
+		if (this.fullSync?.signal === signal) {
+			return this.fullSync.task;
+		}
 
-	/**
-	 * Retains the document only if `attach` binds an editor to it within the same queued step.
-	 * Queued work skips disk writes for retained documents, so it must never see one whose editor holds other text.
-	 */
-	async ensureDoc(path: string, attach: (doc: Y.Doc) => boolean): Promise<Y.Doc | undefined> {
-		return await this.session.enqueue(async () => {
-			const file = this.syncedFileByPath(path);
-			if (file?.kind !== "text") {
-				return undefined;
-			}
+		// The sync of a replaced connection unwinds first, so its open confirmation is answered before this one would ask.
+		if (this.fullSync) {
+			return this.fullSync.task.then(() => this.syncNow());
+		}
 
-			return await this.documents.attach(file, attach);
+		const task = this.onConnection(() => this.synchronize(signal)).finally(() => {
+			this.fullSync = undefined;
 		});
+		this.fullSync = { signal, task };
+
+		return task;
 	}
 
-	setDeviceName(name: string): void {
-		this.presence.setName(name);
-	}
+	private async synchronize(signal: AbortSignal): Promise<void> {
+		// A step is rejected instead of run once the connection has been replaced, which is what ends a superseded sync.
+		const step = <T>(work: () => T | Promise<T>) => this.session.enqueue(work, signal);
 
-	getAwareness(doc: Y.Doc) {
-		const file = this.syncedFileByDoc(doc);
-		if (!file) {
-			return undefined;
-		}
-		return this.presence.getAwareness(file.id, doc);
-	}
+		await step(() => this.beginSync());
+		await this.connection.connect(signal);
+		await step(() => this.presence.connect());
 
-	setSelection(owner: object, doc: Y.Doc, anchor: number, head: number): void {
-		const file = this.syncedFileByDoc(doc);
-		if (!file) {
-			this.presence.clearSelection(owner);
+		const initial = await this.options.api.snapshot();
+		const confirmed = await this.session.reconcile.initialize(initial, signal);
+		if (!confirmed) {
+			await step(() => this.pause());
+
 			return;
 		}
-		this.presence.setSelection(owner, doc, anchor, head);
+
+		await step(() => this.becomeReady());
+		await this.sendPending.run(signal);
+
+		// The first snapshot predates what was just sent.
+		const latest = await this.options.api.snapshot();
+		await this.session.reconcile.run(latest, signal);
+		await step(() => this.completeSync());
+
+		// Callers expect changes announced during the sync to be applied once it resolves.
+		await Promise.all(this.incoming);
 	}
 
-	clearSelection(owner: object): void {
-		this.presence.clearSelection(owner);
+	private async beginSync(): Promise<void> {
+		if (this.lifecycle.phase !== "ready") {
+			this.lifecycle = { phase: "connecting" };
+		}
+		// Cleared before the snapshots are taken, so a request arriving during this sync leads to another one.
+		this.needsReconcile = false;
+		// Reported directly: a ready connection with nothing to send would otherwise show as synced.
+		this.state.emit("syncing");
+		await this.session.recovery.run();
 	}
 
-	/** Call when the editor detaches, so queued remote updates write the file instead of waiting for an editor save. */
-	releaseDoc(doc: Y.Doc): void {
-		this.documents.release(doc);
-		void this.session
-			.enqueue(() => this.documents.closeUnused(doc))
-			.catch((error: unknown) => this.state.emit("error", error));
+	private becomeReady(): void {
+		this.editors.forgetExcluded();
+		this.lifecycle = { phase: "ready" };
+	}
+
+	private completeSync(): void {
+		this.scheduler.succeeded();
+		this.reportStatus();
+		this.scheduleRemaining();
+	}
+
+	private runScheduled(): void {
+		if (this.lifecycle.phase !== "ready") {
+			void this.syncNow();
+
+			return;
+		}
+
+		// Unsent changes go out without waiting for a reconciliation, which may be downloading attachments.
+		void this.onConnection((signal) => this.flushPending(signal));
+		if (this.needsReconcile) {
+			void this.syncNow();
+		}
+	}
+
+	private async flushPending(signal: AbortSignal): Promise<void> {
+		await this.sendPending.run(signal);
+		await this.session.enqueue(() => {
+			this.reportStatus();
+			this.scheduleRemaining();
+		}, signal);
+	}
+
+	private operate(operation: Operation): Promise<OperationResult> {
+		if (isTextEdit(operation)) {
+			return this.connection.operate(operation);
+		}
+
+		return this.options.api.operate(operation);
+	}
+
+	private acknowledged(operation: Operation, result: OperationResult): void {
+		// Only a text edit is settled by its acknowledgment alone.
+		if (result.conflict || !isTextEdit(operation)) {
+			this.requestReconcile();
+		}
+	}
+
+	private scheduleRemaining(): void {
+		if (this.state.hasPending() || this.needsReconcile) {
+			this.schedule();
+		}
+	}
+
+	private requestReconcile(delay?: number): void {
+		this.needsReconcile = true;
+		this.schedule(delay);
+	}
+
+	private schedule(delay?: number): void {
+		if (this.stopped) {
+			return;
+		}
+
+		this.scheduler.schedule(delay);
+	}
+
+	/** Runs work for the current connection. A failure ends that connection, unless it was replaced first. */
+	private async onConnection(work: (signal: AbortSignal) => void | Promise<void>): Promise<void> {
+		const { signal } = this.connection;
+		try {
+			await work(signal);
+		} catch (error) {
+			if (!signal.aborted) {
+				this.failed(error);
+			}
+		}
+	}
+
+	private failed(error: unknown): void {
+		// The file was deleted after its snapshot was taken; a new snapshot no longer lists it.
+		if (error instanceof DocumentNotFoundError) {
+			this.requestReconcile(100);
+
+			return;
+		}
+
+		if (error instanceof ConnectionError) {
+			this.disconnect({ phase: "offline", error });
+			this.scheduler.retry();
+		} else {
+			this.disconnect({ phase: "error", error });
+		}
+		this.reportStatus();
+	}
+
+	/** Every way out of a connection passes here: aborting its signal is what stops the work started on it. */
+	private disconnect(next: Lifecycle): void {
+		this.lifecycle = next;
+		this.scheduler.cancel();
+		this.presence.disconnect();
+		this.connection.disconnect();
+	}
+
+	/** The reported phase always follows the lifecycle, so work finishing late cannot report a stale one. */
+	private reportStatus(): void {
+		const { lifecycle } = this;
+		switch (lifecycle.phase) {
+			case "starting":
+			case "paused":
+				this.state.emit(lifecycle.phase);
+				break;
+			case "connecting":
+				this.state.emit("syncing");
+				break;
+			case "ready":
+				this.state.emitProgress();
+				break;
+			case "offline":
+			case "error":
+				this.state.emit(lifecycle.phase, lifecycle.error);
+				break;
+			case "disposed":
+				break;
+		}
+	}
+
+	private receive(message: SyncNotification): void {
+		const task = this.onConnection((signal) => this.handle(message, signal));
+		this.incoming.add(task);
+		void task.finally(() => this.incoming.delete(task));
+	}
+
+	private async handle(message: SyncNotification, signal: AbortSignal): Promise<void> {
+		switch (message.type) {
+			case "presence":
+				this.presence.receive(message);
+				break;
+			case "settings":
+				this.requestReconcile();
+				break;
+			case "r2":
+				await this.session.enqueue(() => this.receiveR2(message.revision), signal);
+				break;
+			case "changed":
+			case "text":
+				await this.receiveChange(message, signal);
+				break;
+		}
+	}
+
+	private async receiveR2(revision: number): Promise<void> {
+		this.state.data.r2Revision = Math.max(this.state.data.r2Revision, revision);
+		await this.state.persist();
+		this.reportStatus();
+	}
+
+	private async receiveChange(message: ChangeNotification, signal: AbortSignal): Promise<void> {
+		// Downloading outside the queue keeps editors and captures working meanwhile.
+		const fetched = await this.session.receive.fetchChange(message);
+
+		await this.session.enqueue(async () => {
+			const applied = await this.session.receive.applyChange(message, fetched);
+			if (!applied) {
+				this.needsReconcile = true;
+			}
+			this.reportStatus();
+			this.scheduleRemaining();
+		}, signal);
 	}
 
 	capture(path: string): Promise<void> {
@@ -214,189 +389,6 @@ export class SyncEngine {
 		});
 	}
 
-	syncNow(): Promise<void> {
-		if (!this.active) {
-			return Promise.resolve();
-		}
-
-		const { signal } = this.connection;
-		if (this.running) {
-			if (this.running.signal === signal) {
-				return this.running.task;
-			}
-
-			return this.running.task.then(() => this.syncNow());
-		}
-
-		const task = this.connectionTask((current) => this.synchronize(current)).finally(() => {
-			this.running = undefined;
-		});
-		this.running = { signal, task };
-
-		return task;
-	}
-
-	private async synchronize(signal: AbortSignal): Promise<void> {
-		await this.session.enqueue(() => {
-			if (this.lifecycle.phase === "offline") {
-				this.lifecycle = { phase: "preparing" };
-			}
-			this.state.emit("syncing");
-			return this.session.recovery.run();
-		}, signal);
-		signal.throwIfAborted();
-		await this.connection.connect();
-		signal.throwIfAborted();
-		this.presence.connect();
-
-		this.needsReconcile = false;
-		const initial = await this.options.api.snapshot();
-		const confirmed = await this.session.reconcile.initialize(initial, signal);
-		signal.throwIfAborted();
-		if (!confirmed) {
-			this.pause();
-			return;
-		}
-
-		await this.session.enqueue(() => {
-			this.forgetExcludedDocs();
-			signal.throwIfAborted();
-			this.lifecycle = { phase: "ready" };
-		}, signal);
-		await this.sendPending.run(signal);
-		signal.throwIfAborted();
-
-		const latest = await this.options.api.snapshot();
-		await this.session.reconcile.run(latest, signal);
-		signal.throwIfAborted();
-		this.state.emitProgress();
-		this.scheduler.succeeded();
-		this.schedulePending();
-		await Promise.all(this.incomingTasks);
-	}
-
-	private runScheduled(): void {
-		if (this.lifecycle.phase === "ready") {
-			void this.connectionTask(async (signal) => {
-				await this.sendPending.run(signal);
-				await this.session.enqueue(() => this.state.emitProgress(), signal);
-				this.schedulePending();
-			});
-			if (!this.needsReconcile) {
-				return;
-			}
-		}
-
-		void this.syncNow();
-	}
-
-	private async connectionTask(work: (signal: AbortSignal) => void | Promise<void>): Promise<void> {
-		const { signal } = this.connection;
-		try {
-			await work(signal);
-		} catch (error) {
-			if (!signal.aborted) {
-				this.failed(error);
-			}
-		}
-	}
-
-	private forgetExcludedDocs(): void {
-		for (const file of this.state.data.files) {
-			const doc = this.documents.get(file.id);
-			if (doc && isExcluded(file.path, this.state.data.exclusions)) {
-				this.presence.forgetDoc(doc);
-			}
-		}
-	}
-
-	private schedulePending(): void {
-		const hasPending = this.state.hasPending();
-		if (hasPending || this.needsReconcile) {
-			this.schedule();
-		}
-	}
-
-	private failed(error: unknown): void {
-		if (error instanceof DocumentNotFoundError) {
-			this.requestReconcile(100);
-
-			return;
-		}
-
-		if (!(error instanceof ConnectionError)) {
-			this.disconnect({ phase: "error", error });
-			this.state.emit("error", error);
-
-			return;
-		}
-
-		this.disconnect({ phase: "offline", error });
-		this.state.emit("offline", error);
-		this.scheduler.retry();
-	}
-
-	private schedule(delay?: number): void {
-		if (!this.active) {
-			return;
-		}
-
-		this.scheduler.schedule(delay);
-	}
-
-	private requestReconcile(delay?: number): void {
-		this.needsReconcile = true;
-		this.schedule(delay);
-	}
-
-	private disconnect(next: Lifecycle): void {
-		this.lifecycle = next;
-		this.scheduler.cancel();
-		this.presence.disconnect();
-		this.connection.disconnect();
-	}
-
-	private syncedFileByPath(path: string): LocalFile | undefined {
-		const file = this.state.data.files.find((candidate) => candidate.path === path);
-
-		return this.synced(file);
-	}
-
-	private syncedFileByDoc(doc: Y.Doc): LocalFile | undefined {
-		const file = this.state.data.files.find(
-			(candidate) => this.documents.get(candidate.id) === doc,
-		);
-
-		return this.synced(file);
-	}
-
-	private synced(file: LocalFile | undefined): LocalFile | undefined {
-		if (!file || isExcluded(file.path, this.state.data.exclusions)) {
-			return undefined;
-		}
-
-		return file;
-	}
-
-	private queued(): void {
-		const { lifecycle } = this;
-		switch (lifecycle.phase) {
-			case "offline":
-			case "error":
-				this.state.emit(lifecycle.phase, lifecycle.error);
-				break;
-			case "paused":
-				this.state.emit("paused");
-				break;
-			case "preparing":
-			case "ready":
-				this.state.emit("syncing");
-				break;
-			case "disposed":
-				break;
-		}
-	}
-
 	private editorChanged(file: LocalFile, doc: Y.Doc): void {
 		void this.session
 			.enqueue(async () => {
@@ -407,7 +399,7 @@ export class SyncEngine {
 					return;
 				}
 				// The document was replaced or deleted while this edit waited; the editor's save captures the text instead.
-				if (this.documents.get(file.id) !== doc) {
+				if (this.session.documents.get(file.id) !== doc) {
 					return;
 				}
 
@@ -417,65 +409,31 @@ export class SyncEngine {
 			.catch((error: unknown) => this.state.emit("error", error));
 	}
 
-	private receive(message: SyncNotification): void {
-		const task = this.connectionTask((signal) => this.handleMessage(message, signal));
-		this.incomingTasks.add(task);
-		void task.finally(() => this.incomingTasks.delete(task));
+	getDoc(path: string): Y.Doc | undefined {
+		return this.editors.get(path);
 	}
 
-	private handleMessage(message: SyncNotification, signal: AbortSignal): void | Promise<void> {
-		switch (message.type) {
-			case "presence":
-				this.presence.receive(message);
-				break;
-			case "settings":
-				this.requestReconcile();
-				break;
-			case "changed":
-			case "text":
-				return this.receiveChange(message, signal);
-			case "r2":
-				return this.session.enqueue(async () => {
-					this.state.data.r2Revision = Math.max(this.state.data.r2Revision, message.revision);
-					await this.state.persist();
-					signal.throwIfAborted();
-					this.state.emitProgress();
-				}, signal);
-		}
+	ensureDoc(path: string, attach: (doc: Y.Doc) => boolean): Promise<Y.Doc | undefined> {
+		return this.editors.attach(path, attach);
 	}
 
-	private async receiveChange(
-		message: Extract<SyncNotification, { type: "changed" | "text" }>,
-		signal: AbortSignal,
-	): Promise<void> {
-		const fetched = await this.session.receive.fetchChange(message);
-		await this.session.enqueue(async () => {
-			// Before initial reconciliation the remote path may still belong to an unmatched local file.
-			if (!this.state.data.initialized || this.hasConflictingOperation(message)) {
-				this.requestReconcile();
-				return;
-			}
-
-			if (!isExcluded(fetched.file.path, this.state.data.exclusions)) {
-				const applied = await this.session.receive.run(fetched);
-				if (!applied) {
-					this.needsReconcile = true;
-				}
-			}
-
-			this.state.data.revision = Math.max(this.state.data.revision, message.revision);
-			await this.state.persist();
-			signal.throwIfAborted();
-			this.state.emitProgress();
-			this.schedulePending();
-		}, signal);
+	releaseDoc(doc: Y.Doc): void {
+		this.editors.release(doc);
 	}
 
-	private hasConflictingOperation(
-		message: Extract<SyncNotification, { type: "changed" | "text" }>,
-	): boolean {
-		return this.state.data.pending.some(
-			(op) => op.fileId === message.fileId && (message.type !== "text" || !isTextEdit(op)),
-		);
+	getAwareness(doc: Y.Doc) {
+		return this.editors.awareness(doc);
+	}
+
+	setSelection(owner: object, doc: Y.Doc, anchor: number, head: number): void {
+		this.editors.setSelection(owner, doc, anchor, head);
+	}
+
+	clearSelection(owner: object): void {
+		this.presence.clearSelection(owner);
+	}
+
+	setDeviceName(name: string): void {
+		this.presence.setName(name);
 	}
 }

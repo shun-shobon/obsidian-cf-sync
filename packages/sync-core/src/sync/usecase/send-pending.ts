@@ -18,10 +18,10 @@ interface Claimed {
 }
 
 export class SendPending {
-	private readonly lanes = new Map<
-		Lane,
-		{ signal: AbortSignal | undefined; task: Promise<void> }
-	>();
+	private readonly lanes: Record<Lane, Promise<void>> = {
+		text: Promise.resolve(),
+		other: Promise.resolve(),
+	};
 
 	constructor(
 		private readonly state: SyncState,
@@ -32,47 +32,44 @@ export class SendPending {
 		private readonly onAcknowledged?: (operation: Operation, result: OperationResult) => void,
 	) {}
 
+	/** Attachments and text travel in separate lanes so a slow upload does not hold back typing. */
 	async run(signal?: AbortSignal): Promise<void> {
 		for (;;) {
-			signal?.throwIfAborted();
-			const before = this.state.data.pending.map((op) => op.opId).join(",");
+			const before = this.pendingIds();
 			const results = await Promise.allSettled([
-				this.runLane("text", signal),
-				this.runLane("other", signal),
+				this.drainLane("text", signal),
+				this.drainLane("other", signal),
 			]);
 			for (const result of results) {
 				if (result.status === "rejected") {
 					throw result.reason;
 				}
 			}
-			const after = this.state.data.pending.map((op) => op.opId).join(",");
+
+			// One lane finishing a file's operation can free that file's next operation for the other lane.
+			const after = this.pendingIds();
 			if (before === after || !after) {
 				return;
 			}
 		}
 	}
 
-	private async runLane(lane: Lane, signal?: AbortSignal): Promise<void> {
-		const running = this.lanes.get(lane);
-		if (running) {
-			if (running.signal === signal) {
-				await running.task;
-				return;
-			}
-
-			// An old transfer must settle before retrying its opId; its error belongs to its own connection.
-			await running.task.catch(() => {});
-			signal?.throwIfAborted();
-			await this.runLane(lane, signal);
-			return;
-		}
-
-		const task = this.drainLane(lane, signal).finally(() => this.lanes.delete(lane));
-		this.lanes.set(lane, { signal, task });
-		await task;
+	private pendingIds(): string {
+		return this.state.data.pending.map((operation) => operation.opId).join(",");
 	}
 
-	private async drainLane(lane: Lane, signal?: AbortSignal): Promise<void> {
+	/**
+	 * A lane sends one operation at a time, whoever asks. A transfer left behind by a replaced connection
+	 * therefore settles before its operation is retried, and its failure stays with the caller that started it.
+	 */
+	private drainLane(lane: Lane, signal?: AbortSignal): Promise<void> {
+		const drained = this.lanes[lane].then(() => this.sendAll(lane, signal));
+		this.lanes[lane] = drained.catch(() => {});
+
+		return drained;
+	}
+
+	private async sendAll(lane: Lane, signal?: AbortSignal): Promise<void> {
 		for (;;) {
 			const claimed = await this.serialize(() => this.claimNext(lane), signal);
 			if (!claimed) {
@@ -118,10 +115,11 @@ export class SendPending {
 
 	private async send({ operation, local }: Claimed, signal?: AbortSignal): Promise<void> {
 		// Network and attachment transfers never hold the local state queue.
-		signal?.throwIfAborted();
 		await this.uploadContent(operation);
+		// An upload can outlive its connection, which must not send the operation any more.
 		signal?.throwIfAborted();
 		const result = await this.operate(operation);
+
 		await this.serialize(async () => {
 			await this.acknowledge(operation, result, local);
 			this.onAcknowledged?.(operation, result);

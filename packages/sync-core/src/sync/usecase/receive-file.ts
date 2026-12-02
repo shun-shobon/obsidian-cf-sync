@@ -1,4 +1,4 @@
-import { conflictPath, digest } from "@cf-sync/protocol";
+import { conflictPath, digest, isExcluded } from "@cf-sync/protocol";
 import type { FileRecord, ServerMessage } from "@cf-sync/protocol";
 import { fromUint8Array, toUint8Array } from "js-base64";
 import * as Y from "yjs";
@@ -10,11 +10,14 @@ import type { RestApiPort } from "../ports/api-port";
 import type { StoredData } from "../ports/sync-store";
 import type { VaultPort } from "../ports/vault-port";
 import type { BorrowedDoc, Documents } from "../service/documents";
+import { isTextEdit } from "../service/pending-operations";
 import { adoptReceived } from "../service/snapshot-state";
 import type { SyncState } from "../service/sync-state";
 import type { LocalChanges } from "./local-changes";
 
 const encoder = new TextEncoder();
+
+export type ChangeNotification = Extract<ServerMessage, { type: "changed" | "text" }>;
 
 export interface FetchedFile {
 	file: FileRecord;
@@ -42,16 +45,32 @@ export class ReceiveFile {
 		private readonly changes: LocalChanges,
 	) {}
 
-	async fetchChange(
-		message: Extract<ServerMessage, { type: "changed" | "text" }>,
-	): Promise<FetchedFile> {
-		if (
-			message.type === "text" &&
-			this.state.data.files.some((file) => file.id === message.fileId)
-		) {
+	async fetchChange(message: ChangeNotification): Promise<FetchedFile> {
+		const known = this.state.data.files.some((file) => file.id === message.fileId);
+		// A text notification carries only a delta, which an unknown file has nothing to apply to.
+		if (message.type === "text" && known) {
 			return { file: message.file, content: { kind: "text", update: message.update } };
 		}
+
 		return await this.fetch(message.fileId);
+	}
+
+	/** Returns false when the change is left to the next reconciliation instead. */
+	async applyChange(message: ChangeNotification, fetched: FetchedFile): Promise<boolean> {
+		// Before initial reconciliation the remote path may still belong to an unmatched local file.
+		if (!this.state.data.initialized || this.hasConflictingOperation(message)) {
+			return false;
+		}
+
+		let applied = true;
+		if (!isExcluded(fetched.file.path, this.state.data.exclusions)) {
+			applied = await this.run(fetched);
+		}
+
+		this.state.data.revision = Math.max(this.state.data.revision, message.revision);
+		await this.state.persist();
+
+		return applied;
 	}
 
 	async fetch(fileId: string): Promise<FetchedFile> {
@@ -114,6 +133,14 @@ export class ReceiveFile {
 		content.borrowed?.release();
 
 		return true;
+	}
+
+	/** Only text edits merge with an incoming text change; any other unsent operation on the file has to be acknowledged first. */
+	private hasConflictingOperation(message: ChangeNotification): boolean {
+		return this.state.data.pending.some(
+			(operation) =>
+				operation.fileId === message.fileId && (message.type !== "text" || !isTextEdit(operation)),
+		);
 	}
 
 	private heldByEditor(local: LocalFile | undefined): local is LocalFile {
