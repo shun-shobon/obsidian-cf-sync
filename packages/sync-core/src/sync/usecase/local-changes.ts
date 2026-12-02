@@ -5,6 +5,7 @@ import { equalFlat } from "lib0/array";
 import * as v from "valibot";
 import * as Y from "yjs";
 
+import { t } from "../../i18n";
 import { blobKey, documentKey } from "../domain/storage-keys";
 import type { LocalFile } from "../domain/sync-state";
 import type { StoredData } from "../ports/sync-store";
@@ -20,6 +21,14 @@ const decoder = new TextDecoder("utf-8", { fatal: true });
 interface TextState {
 	doc: Y.Doc;
 	update: Uint8Array;
+}
+
+function decodeNote(path: string, bytes: Uint8Array): string {
+	try {
+		return decoder.decode(bytes);
+	} catch {
+		throw new Error(t(($) => $.errors.noteNotUtf8, { path }));
+	}
 }
 
 export class LocalChanges {
@@ -63,8 +72,9 @@ export class LocalChanges {
 
 		// The server never changes a file's kind, so a rename across kinds continues as a new file.
 		if (fileKind(path) !== file.kind) {
-			await this.delete(oldPath, file);
+			// Captured first: content that cannot be read as the new kind must not cost the old file.
 			await this.capture(path);
+			await this.delete(oldPath, file);
 
 			return;
 		}
@@ -124,6 +134,12 @@ export class LocalChanges {
 		v.parse(pathSchema, path);
 
 		const bytes = await this.vault.read(path);
+		// Decoded before anything is recorded or queued: a note that is not valid UTF-8 must leave no trace to act on.
+		let text: string | undefined;
+		if ((known?.kind ?? fileKind(path)) === "text") {
+			text = decodeNote(path, bytes);
+		}
+
 		const hash = await digest(bytes);
 		if (known) {
 			const resend = await this.cancelDeletion(known);
@@ -132,8 +148,8 @@ export class LocalChanges {
 			}
 		}
 
-		const file = known ?? this.addFile(path, hash);
-		await this.captureContent(file, bytes, hash);
+		const file = known ?? this.addFile(path);
+		await this.captureContent(file, bytes, hash, text);
 	}
 
 	/**
@@ -208,12 +224,12 @@ export class LocalChanges {
 		await this.state.persist();
 	}
 
-	private addFile(path: string, hash: string): LocalFile {
+	private addFile(path: string): LocalFile {
 		const file: LocalFile = {
 			id: crypto.randomUUID(),
 			path,
 			digest: "",
-			diskDigest: hash,
+			diskDigest: "",
 			documentRevision: 0,
 			kind: fileKind(path),
 			revision: 0,
@@ -224,11 +240,16 @@ export class LocalChanges {
 		return file;
 	}
 
-	private async captureContent(file: LocalFile, bytes: Uint8Array, hash: string): Promise<void> {
+	private async captureContent(
+		file: LocalFile,
+		bytes: Uint8Array,
+		hash: string,
+		text: string | undefined,
+	): Promise<void> {
 		let borrowed: BorrowedDoc | undefined;
-		if (file.kind === "text") {
+		if (text !== undefined) {
 			borrowed = await this.documents.borrow(file);
-			replaceText(borrowed.doc, decoder.decode(bytes), "capture");
+			replaceText(borrowed.doc, text, "capture");
 		}
 
 		file.diskDigest = hash;

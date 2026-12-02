@@ -16,11 +16,11 @@ afterEach(async () => {
 	}
 });
 
-async function started(path: string) {
+async function started(path: string, content = encode("text")) {
 	const server = new Server();
 	const api: ApiPort = { ...server.api, ...withAttachments(server).api };
 	const vault = new Vault();
-	await vault.write(path, encode("text"));
+	await vault.write(path, content);
 	const engine = new SyncEngine({
 		deviceId: crypto.randomUUID(),
 		deviceName: "Test device",
@@ -68,5 +68,19 @@ describe("renaming a file to an extension of the other kind", () => {
 		expect(await remoteFiles(api)).toEqual([{ path: "note.md", kind: "text" }]);
 		const doc = await engine.ensureDoc("note.md", () => true);
 		expect(doc?.getText("content").toString()).toBe("text");
+	});
+
+	it("keeps an attachment whose content cannot be read as a note", async () => {
+		const shiftJis = new Uint8Array([0x83, 0x65, 0x83, 0x58, 0x83, 0x67]);
+		const { api, vault, engine } = await started("memo.txt", shiftJis);
+
+		await vault.rename("memo.txt", "memo.md");
+		await expect(engine.captureRename("memo.txt", "memo.md")).rejects.toThrow(
+			"memo.md is not UTF-8 text",
+		);
+		await engine.syncNow();
+
+		expect(await remoteFiles(api)).toEqual([{ path: "memo.txt", kind: "blob" }]);
+		expect(vault.files.get("memo.md")).toEqual(shiftJis);
 	});
 });

@@ -10,6 +10,7 @@ export const enErrors = {
 	accessDenied: "Check your authentication and device permissions.",
 	documentDeleted: "The requested file has been deleted.",
 	apiFailed: "Sync API error ({{status}})",
+	noteNotUtf8: "{{path}} is not UTF-8 text and cannot be synced as a note.",
 } as const;
 
 export const jaErrors = {
@@ -24,4 +25,5 @@ export const jaErrors = {
 	accessDenied: "認証または端末の許可を確認してください",
 	documentDeleted: "対象ファイルは削除されています",
 	apiFailed: "同期 API エラー ({{status}})",
+	noteNotUtf8: "{{path}} は UTF-8 のテキストではないため、ノートとして同期できません",
 } as const satisfies Record<keyof typeof enErrors, string>;
