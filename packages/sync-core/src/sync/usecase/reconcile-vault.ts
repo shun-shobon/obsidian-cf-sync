@@ -63,9 +63,7 @@ export class ReconcileVault {
 	}
 
 	async run(snapshot: Snapshot, signal?: AbortSignal): Promise<void> {
-		await this.serialize(() => {
-			this.state.data.exclusions = snapshot.exclusions;
-		}, signal);
+		await this.serialize(() => this.applyExclusions(snapshot.exclusions), signal);
 
 		const skipped = await this.receiveFiles(snapshot.files, snapshot, signal);
 		await this.serialize(() => this.removeDeletedFiles(snapshot), signal);
@@ -110,8 +108,18 @@ export class ReconcileVault {
 		return skipped;
 	}
 
-	private planInitial(snapshot: Snapshot): InitialPlan | undefined {
-		this.state.data.exclusions = snapshot.exclusions;
+	/** Local changes under an exclusion are ignored while it applies, so the vault is scanned once one is lifted. */
+	private async applyExclusions(exclusions: string[]): Promise<void> {
+		const lifted = this.state.data.exclusions.some((path) => !exclusions.includes(path));
+		this.state.data.exclusions = exclusions;
+
+		if (lifted) {
+			await this.changes.scan();
+		}
+	}
+
+	private async planInitial(snapshot: Snapshot): Promise<InitialPlan | undefined> {
+		await this.applyExclusions(snapshot.exclusions);
 		if (this.state.data.initialized) {
 			return undefined;
 		}
