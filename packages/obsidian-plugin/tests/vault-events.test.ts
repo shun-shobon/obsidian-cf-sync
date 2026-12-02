@@ -7,43 +7,63 @@ import { registerVaultEvents } from "../src/presentation/vault-events";
 
 vi.mock("obsidian", () => ({ TFile: vi.fn(), TFolder: vi.fn() }));
 
-it("フォルダの移動直後に子ノートの名前が変わっても移動元から順に記録する", async () => {
+function listen() {
 	const handlers = new Map<string, (file: TAbstractFile, oldPath: string) => void>();
 	const plugin = {
 		registerEvent: vi.fn(),
 		app: {
 			vault: {
-				on: (event: string, callback: (file: TAbstractFile, oldPath: string) => void) =>
-					handlers.set(event, callback),
+				on: (event: string, handler: (file: TAbstractFile, oldPath: string) => void) =>
+					handlers.set(event, handler),
 			},
 		},
 	} as unknown as Plugin;
-	const pending: Promise<void>[] = [];
-	let finish!: () => void;
-	const firstCapture = new Promise<void>((done) => {
-		finish = done;
-	});
-	const captureRename = vi.fn(async () => {}).mockReturnValueOnce(firstCapture);
+	const handled: Promise<void>[] = [];
+	const engine = { captureRename: vi.fn(async () => {}), captureDelete: vi.fn(async () => {}) };
 	const controller = {
 		vault: { isOwnEvent: async () => false },
-		engine: { captureRename },
-		run: (action: () => Promise<void>) => pending.push(action()),
+		engine,
+		run: (action: () => Promise<void>) => handled.push(action()),
 	} as unknown as PluginController;
 	registerVaultEvents(plugin, controller);
-	const first = Object.assign(new TFile(), { path: "new/a.md" });
-	const second = Object.assign(new TFile(), { path: "new/b.md" });
-	const folder = Object.assign(new TFolder(), { path: "new", children: [first, second] });
 
-	const rename = handlers.get("rename")!;
-	rename(folder, "old");
-	second.path = "new/c.md";
-	rename(second, "new/b.md");
-	await Promise.resolve();
-	finish();
-	await Promise.all(pending);
-	expect(captureRename.mock.calls).toEqual([
-		["old/a.md", "new/a.md"],
-		["old/b.md", "new/b.md"],
-		["new/b.md", "new/c.md"],
-	]);
+	return {
+		engine,
+		emit: (event: "rename" | "delete", target: TAbstractFile, oldPath = "") =>
+			handlers.get(event)!(target, oldPath),
+		settled: () => Promise.all(handled),
+	};
+}
+
+function file(path: string): TFile {
+	return Object.assign(new TFile(), { path });
+}
+
+function folder(path: string, children: TAbstractFile[]): TFolder {
+	return Object.assign(new TFolder(), { path, children });
+}
+
+it("フォルダの改名は、子ファイルごとに届く通知から記録する", async () => {
+	const events = listen();
+	const note = file("notes/a.md");
+	const renamed = folder("archive", [note]);
+
+	// Obsidian renames the folder first; its children still carry their old paths at that point.
+	events.emit("rename", renamed, "notes");
+	note.path = "archive/a.md";
+	events.emit("rename", note, "notes/a.md");
+	await events.settled();
+
+	expect(events.engine.captureRename.mock.calls).toEqual([["notes/a.md", "archive/a.md"]]);
+});
+
+it("フォルダの削除は、子ファイルごとに届く通知から記録する", async () => {
+	const events = listen();
+
+	// Obsidian detaches and reports each child before the folder itself.
+	events.emit("delete", file("notes/a.md"));
+	events.emit("delete", folder("notes", []));
+	await events.settled();
+
+	expect(events.engine.captureDelete.mock.calls).toEqual([["notes/a.md"]]);
 });
