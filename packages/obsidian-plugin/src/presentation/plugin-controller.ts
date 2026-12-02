@@ -80,10 +80,26 @@ export class PluginController {
 	async logout() {
 		this.engine?.pause();
 		await this.authentication().logout();
+		this.showLoginRequired();
+	}
+
+	private showLoginRequired() {
 		this.displayStatus(
 			"disconnected",
 			t(($) => $.ui.loginRequired),
 		);
+	}
+
+	private showSyncStatus(status: SyncStatus) {
+		const loggedOut = !this.config.auth.tokens;
+
+		// The engine paused by a logout still reports every change it queues.
+		if (loggedOut && status.phase === "paused") {
+			this.showLoginRequired();
+			return;
+		}
+
+		this.displayStatus(status.phase, statusText(status));
 	}
 
 	async changeServer(value: string) {
@@ -199,7 +215,7 @@ export class PluginController {
 			),
 			onStatus: (status) => {
 				this.status = status;
-				this.displayStatus(status.phase, statusText(status));
+				this.showSyncStatus(status);
 			},
 			onConflict: (file, message) => {
 				void new Notice(`${message}\n${file.path}`, 10000);
