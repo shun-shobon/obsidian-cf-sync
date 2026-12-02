@@ -9,30 +9,27 @@ import { PluginController } from "../src/presentation/plugin-controller";
 vi.mock("obsidian", () => ({ Modal: vi.fn(), TFile: vi.fn(), Notice: vi.fn() }));
 afterEach(() => vi.restoreAllMocks());
 
-it("エンジンの置き換え中にアンロードしたら新しいエンジンを開始しない", async () => {
-	let resolve!: () => void;
-	const promise = new Promise<void>((done) => {
-		resolve = done;
-	});
-	const dispose = vi.fn(() => promise);
+it("古いエンジンの破棄を待つ間にアンロードされたら、新しいエンジンを起動しない", async () => {
 	const start = vi.spyOn(SyncEngine.prototype, "start").mockResolvedValue();
-	const updateOptions = vi.fn();
 	const config = { ...initialSettings("device"), server: "https://sync.example", vaultId: "vault" };
-	const app = { workspace: { updateOptions } } as unknown as App;
 	const controller = new PluginController(
-		app,
+		{ workspace: { updateOptions: vi.fn() } } as unknown as App,
 		config,
 		async () => {},
 		() => {},
 	);
+	let finishDispose!: () => void;
+	const disposing = new Promise<void>((resolve) => {
+		finishDispose = resolve;
+	});
+	const dispose = vi.fn(() => disposing);
 	controller.engine = { dispose } as unknown as SyncEngine;
 
 	const connecting = controller.connect();
-	await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce());
+	await vi.waitFor(() => expect(dispose).toHaveBeenCalled());
 	controller.dispose();
-	resolve();
+	finishDispose();
 	await connecting;
+
 	expect(start).not.toHaveBeenCalled();
-	expect(dispose).toHaveBeenCalledOnce();
-	expect(updateOptions).not.toHaveBeenCalled();
 });

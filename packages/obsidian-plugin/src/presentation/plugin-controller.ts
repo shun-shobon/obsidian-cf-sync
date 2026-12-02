@@ -167,24 +167,21 @@ export class PluginController {
 			return;
 		}
 
-		const previous = this.engine;
-		this.engine = undefined;
-		await previous?.dispose();
+		await this.engine?.dispose();
+
+		// Checked after the wait: an engine created once the plugin has unloaded would never be disposed.
 		if (this.stopped) {
 			return;
 		}
 
-		const engine = this.createEngine();
-		this.engine = engine;
+		this.engine = this.createEngine();
 
 		if (this.config.paused) {
 			this.engine.pause();
 		}
 
 		await this.engine.start();
-		if (this.engine === engine) {
-			this.app.workspace.updateOptions();
-		}
+		this.app.workspace.updateOptions();
 	}
 
 	private createEngine(): SyncEngine {
@@ -237,6 +234,5 @@ export class PluginController {
 	dispose() {
 		this.stopped = true;
 		void this.engine?.dispose();
-		this.engine = undefined;
 	}
 }
