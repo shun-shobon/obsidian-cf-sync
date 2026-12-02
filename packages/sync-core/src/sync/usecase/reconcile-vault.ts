@@ -1,6 +1,7 @@
 import { digest, isExcluded } from "@cf-sync/protocol";
 import type { FileRecord, Snapshot } from "@cf-sync/protocol";
 
+import { blobKey } from "../domain/storage-keys";
 import type { LocalFile } from "../domain/sync-state";
 import type { VaultPort } from "../ports/vault-port";
 import type { Documents } from "../service/documents";
@@ -171,10 +172,29 @@ export class ReconcileVault {
 			return;
 		}
 
-		this.state.data.pending = this.state.data.pending.filter((op) => op.fileId !== local.id);
-		this.state.data.files = this.state.data.files.filter((file) => file.id !== local.id);
-		this.documents.remove(local.id);
+		await this.forgetUnsent([local]);
 		await this.receive.run(fetched);
+	}
+
+	/** Forgets files the server never received, together with what was queued and stored to send them. */
+	private async forgetUnsent(locals: LocalFile[]): Promise<void> {
+		const ids = new Set(locals.map((local) => local.id));
+		const state = this.state.data;
+		const queued = state.pending.filter((operation) => ids.has(operation.fileId));
+		state.pending = state.pending.filter((operation) => !ids.has(operation.fileId));
+		state.files = state.files.filter((file) => !ids.has(file.id));
+		// Saved first: a restart must not find a queued operation whose stored attachment is gone.
+		await this.state.persist();
+
+		for (const id of ids) {
+			await this.documents.discard(id);
+		}
+
+		for (const operation of queued) {
+			if ("content" in operation && operation.content.kind === "blob") {
+				await this.state.store.delete(blobKey(operation.content.blob.key));
+			}
+		}
 	}
 
 	private async isStillIdentical(local: LocalFile, remote: FileRecord): Promise<boolean> {
