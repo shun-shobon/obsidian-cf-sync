@@ -93,6 +93,18 @@ it("keeps the syncing icon through a brief save between edits and leaves it once
 	expect(iconChanges()).toEqual(["upload", "cloud"]);
 });
 
+it("keeps the offline icon while an edit triggers a reconnect that fails quickly", () => {
+	const bar = syncedBar();
+	bar.update("offline", "Offline / Pending 1 / Connection lost");
+
+	bar.update("syncing", "Syncing / Pending 2");
+	vi.advanceTimersByTime(100);
+	bar.update("offline", "Offline / Pending 2 / Connection lost");
+	vi.runAllTimers();
+
+	expect(iconChanges()).toEqual(["cloud-off"]);
+});
+
 it.each([
 	["offline", "Offline / Pending 2 / Connection lost", "cloud-off"],
 	["paused", "Paused / Pending 2", "pause"],
