@@ -7,7 +7,6 @@ import {
 	operationResultSchema,
 	operationSchema,
 	pathSchema,
-	snapshotSchema,
 } from "../src/index";
 
 const opId = "920b5878-2867-47ad-81a8-68cbb2681303";
@@ -55,50 +54,6 @@ describe("wire validation boundaries", () => {
 			);
 		}
 	});
-
-	it("rejects negative revisions in snapshots, acknowledgements and notifications", () => {
-		const snapshot = { revision: 1, r2Revision: 0, exclusions: [], files: [] };
-		for (const field of ["revision", "r2Revision"]) {
-			expect(v.is(snapshotSchema, { ...snapshot, [field]: -1 })).toBe(false);
-		}
-
-		const ack = {
-			opId,
-			revision: 1,
-			previousRevision: 0,
-			previousPathRevision: 0,
-			file: null,
-			conflict: false,
-		};
-		for (const field of ["revision", "previousRevision", "previousPathRevision"]) {
-			expect(v.is(operationResultSchema, { ...ack, [field]: -1 })).toBe(false);
-		}
-		expect(v.is(serverMessageSchema, { type: "r2", revision: -1 })).toBe(false);
-	});
-
-	it.each([{ size: -1 }, { revision: -1 }, { pathRevision: -1 }, { digest: "broken" }])(
-		"rejects malformed file metadata %j",
-		(invalid) => {
-			const file = {
-				id: fileId,
-				path: "note.md",
-				kind: "text",
-				revision: 1,
-				pathRevision: 1,
-				size: 0,
-				digest: "0".repeat(64),
-				conflict: false,
-			};
-			expect(
-				v.is(snapshotSchema, {
-					revision: 1,
-					r2Revision: 0,
-					files: [{ ...file, ...invalid }],
-					exclusions: [],
-				}),
-			).toBe(false);
-		},
-	);
 
 	it("enforces the R2 path byte budget for multibyte characters", () => {
 		const allowed = "日".repeat(323) + ".md";

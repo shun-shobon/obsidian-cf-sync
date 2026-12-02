@@ -1,3 +1,5 @@
 import * as v from "valibot";
 
-export const nonNegativeIntegerSchema = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
+export const integerSchema = v.pipe(v.number(), v.safeInteger());
+
+export const nonNegativeIntegerSchema = v.pipe(integerSchema, v.minValue(0));
