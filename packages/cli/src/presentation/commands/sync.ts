@@ -1,11 +1,10 @@
-import { defineCommand } from "citty";
-
 import { planSynchronization, synchronizeVault } from "../../usecase/synchronize-vault";
+import { defineAction } from "../action";
 import type { CliContext } from "../context";
 import { formatPlan, formatSyncResult, syncExitCode, writeOutput } from "../output";
 
 export function createSyncCommand(context: CliContext) {
-	return defineCommand({
+	return defineAction(context, {
 		meta: { name: "sync", description: "Perform one bidirectional synchronization" },
 		args: {
 			directory: { type: "positional", description: "Local Vault directory", default: "." },

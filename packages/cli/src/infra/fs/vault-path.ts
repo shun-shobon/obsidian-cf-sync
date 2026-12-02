@@ -10,7 +10,7 @@ export async function resolveVaultPath(root: string, path: string): Promise<stri
 	const isMetadata = parts[0] === metadataName;
 
 	if (hasUnsafePart || isMetadata) {
-		throw new Error(`Unsafe Vault path: ${path}`);
+		throw new Error("Unsafe Vault path");
 	}
 
 	let current = root;
@@ -20,7 +20,7 @@ export async function resolveVaultPath(root: string, path: string): Promise<stri
 		const stat = await ifExists(lstat(current));
 
 		if (stat?.isSymbolicLink() === true) {
-			throw new Error(`Symbolic link is not supported: ${path}`);
+			throw new Error("Symbolic link is not supported");
 		}
 	}
 

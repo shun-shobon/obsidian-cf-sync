@@ -51,6 +51,7 @@ async function fixture() {
 		const context: CliContext = {
 			env: environment,
 			output: (line) => output.push(line),
+			error: (line) => output.push(line),
 			exitCode: 0,
 		};
 
@@ -159,6 +160,49 @@ it("uses Citty help and error handling from the bundled entry point", async () =
 	const result = spawnSync(process.execPath, [executable, "unknown-command"], { encoding: "utf8" });
 	expect(result.status).toBe(1);
 	expect(result.stderr).toContain("Unknown command unknown-command");
+
+	const env = {
+		...process.env,
+		CF_ACCESS_CLIENT_ID: "",
+		CF_ACCESS_CLIENT_SECRET: "test-key",
+		XDG_CONFIG_HOME: f.env.XDG_CONFIG_HOME,
+	};
+	const config = spawnSync(process.execPath, [executable, "config", "--server", origin], {
+		env,
+		encoding: "utf8",
+	});
+	expect(config.status).toBe(1);
+	expect(config.stderr).not.toContain(env.CF_ACCESS_CLIENT_SECRET);
+	expect(config.stderr).toContain("CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET");
+	expect(config.stderr).not.toContain(executable);
+
+	const missingVault = spawnSync(process.execPath, [executable, "sync", f.root], {
+		encoding: "utf8",
+	});
+	expect(missingVault.status).toBe(1);
+	expect(missingVault.stderr).toContain("ENOENT");
+	expect(missingVault.stderr).not.toContain(f.root);
+
+	await f.invoke(["config", "--server", origin]);
+	const configFile = join(f.env.XDG_CONFIG_HOME, "obsidian-cf-sync/config.json");
+	for (const invalidConfig of [
+		JSON.stringify({ [origin]: { clientSecret: env.CF_ACCESS_CLIENT_SECRET } }),
+		env.CF_ACCESS_CLIENT_SECRET,
+	]) {
+		await writeFile(configFile, invalidConfig);
+		const list = spawnSync(process.execPath, [executable, "vault", "list", "--server", origin], {
+			env: {
+				...process.env,
+				XDG_CONFIG_HOME: f.env.XDG_CONFIG_HOME,
+				CF_ACCESS_CLIENT_ID: undefined,
+				CF_ACCESS_CLIENT_SECRET: undefined,
+			},
+			encoding: "utf8",
+		});
+		expect(list.status).toBe(1);
+		expect(list.stderr).not.toContain(env.CF_ACCESS_CLIENT_SECRET);
+		expect(list.stderr).toContain("Invalid Service Token configuration");
+	}
 });
 
 it("lets Citty reject missing required arguments and unknown subcommands", async () => {

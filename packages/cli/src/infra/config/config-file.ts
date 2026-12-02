@@ -8,7 +8,7 @@ import { credentialsSchema } from "../../domain/credentials";
 import type { Credentials } from "../../domain/credentials";
 import { ifExists } from "../fs/error-code";
 
-const configSchema = v.record(v.string(), credentialsSchema);
+const configSchema = v.pipe(v.string(), v.parseJson(), v.record(v.string(), credentialsSchema));
 
 type Config = v.InferOutput<typeof configSchema>;
 
@@ -25,7 +25,12 @@ export async function readConfig(env: NodeJS.ProcessEnv): Promise<Config> {
 		return {};
 	}
 
-	return v.parse(configSchema, JSON.parse(text));
+	const result = v.safeParse(configSchema, text);
+	if (!result.success) {
+		throw new Error("Invalid Service Token configuration. Check config.json.");
+	}
+
+	return result.output;
 }
 
 export async function writeConfig(

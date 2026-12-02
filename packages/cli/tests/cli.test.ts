@@ -46,7 +46,7 @@ describe("CLI persistence and filesystem", () => {
 				XDG_CONFIG_HOME: base,
 				CF_ACCESS_CLIENT_ID: "override",
 			}),
-		).rejects.toThrow("Invalid type");
+		).rejects.toThrow("Set both CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET");
 	});
 
 	it("rejects symlinks and traversal without editing files outside the Vault", async () => {

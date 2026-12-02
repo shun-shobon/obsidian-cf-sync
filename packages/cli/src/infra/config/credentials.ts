@@ -5,10 +5,15 @@ import type { Credentials } from "../../domain/credentials";
 import { readConfig } from "./config-file";
 
 export function requireEnvironmentCredentials(env: NodeJS.ProcessEnv): Credentials {
-	return v.parse(credentialsSchema, {
+	const result = v.safeParse(credentialsSchema, {
 		clientId: env["CF_ACCESS_CLIENT_ID"],
 		clientSecret: env["CF_ACCESS_CLIENT_SECRET"],
 	});
+	if (!result.success) {
+		throw new Error("Set both CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET.");
+	}
+
+	return result.output;
 }
 
 function readEnvironmentCredentials(env: NodeJS.ProcessEnv): Credentials | undefined {
