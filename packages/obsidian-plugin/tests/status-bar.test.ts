@@ -1,82 +1,120 @@
-// @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { SyncStatusBar } from "../src/presentation/status-bar";
 
-const setIcon = vi.fn();
+const obsidian = vi.hoisted(() => ({
+	setIcon: vi.fn<(element: HTMLElement, icon: string) => void>(),
+	setTooltip: vi.fn<(element: HTMLElement, tooltip: string) => void>(),
+}));
+vi.mock("obsidian", () => obsidian);
 
 beforeEach(() => {
 	vi.useFakeTimers();
-	setIcon.mockClear();
+	vi.stubGlobal("window", { setTimeout, clearTimeout });
+	vi.clearAllMocks();
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+	vi.useRealTimers();
+	vi.unstubAllGlobals();
+});
 
-function setup() {
-	const item = document.createElement("div");
-	const bar = new SyncStatusBar(item, setIcon);
-	bar.update("synced", "Saved to R2 / Pending 0");
-	setIcon.mockClear();
-	return { item, bar };
+function createBar() {
+	const element = { createDiv: () => element, createSpan: () => element };
+
+	return new SyncStatusBar(element as unknown as HTMLElement);
 }
 
-it("1文字の編集からR2保存まで同じアイコンを保ち、詳細だけを更新する", () => {
-	const { item, bar } = setup();
+/** Starts from the synced icon, so each test sees only the icon changes it causes. */
+function syncedBar() {
+	const bar = createBar();
+	bar.update("synced", "Saved to R2 / Pending 0");
+	obsidian.setIcon.mockClear();
+
+	return bar;
+}
+
+function iconChanges() {
+	return obsidian.setIcon.mock.calls.map(([, icon]) => icon);
+}
+
+function tooltip() {
+	return obsidian.setTooltip.mock.lastCall?.[1];
+}
+
+it("shows the disconnected icon until the first status arrives", () => {
+	createBar();
+
+	expect(iconChanges()).toEqual(["unplug"]);
+	expect(tooltip()).toBe("CF Sync: Not connected");
+});
+
+it("keeps the icon through an edit that is saved quickly and updates only the tooltip", () => {
+	const bar = syncedBar();
+
 	bar.update("syncing", "Syncing / Pending 1");
-	bar.update("syncing", "Syncing / Pending 1");
-	expect(item.title).toBe("CF Sync: Syncing / Pending 1");
-	expect(item.getAttribute("aria-label")).toBe(item.title);
+	expect(tooltip()).toBe("CF Sync: Syncing / Pending 1");
+
 	vi.advanceTimersByTime(100);
 	bar.update("r2-pending", "Saved to DO, pending R2 / Pending 0");
-	bar.update("r2-pending", "Saved to DO, pending R2 / Pending 0");
-	expect(item.title).toBe("CF Sync: Saved to DO, pending R2 / Pending 0");
+	expect(tooltip()).toBe("CF Sync: Saved to DO, pending R2 / Pending 0");
+
 	bar.update("synced", "Saved to R2 / Pending 0");
 	vi.runAllTimers();
 
-	expect(setIcon).not.toHaveBeenCalled();
-	expect(item.textContent.trim()).toBe("CF Sync");
-	expect(item.title).toBe("CF Sync: Saved to R2 / Pending 0");
+	expect(iconChanges()).toEqual([]);
+	expect(tooltip()).toBe("CF Sync: Saved to R2 / Pending 0");
 });
 
-it("未送信のまま件数が増えても最初の通知から一定時間で送信アイコンを表示する", () => {
-	const { item, bar } = setup();
+it("shows the syncing icon once syncing has lasted, even while more edits arrive", () => {
+	const bar = syncedBar();
+
 	bar.update("syncing", "Syncing / Pending 1");
 	vi.advanceTimersByTime(400);
 	bar.update("syncing", "Syncing / Pending 2");
+	expect(iconChanges()).toEqual([]);
+
 	vi.advanceTimersByTime(100);
-	expect(setIcon).toHaveBeenCalledExactlyOnceWith(item.firstElementChild, "upload");
-	expect(item.title).toBe("CF Sync: Syncing / Pending 2");
+	expect(iconChanges()).toEqual(["upload"]);
+});
+
+it("keeps the syncing icon through a brief save between edits and leaves it once the save has lasted", () => {
+	const bar = syncedBar();
+	bar.update("syncing", "Syncing / Pending 1");
+	vi.runAllTimers();
 
 	bar.update("r2-pending", "Saved to DO, pending R2 / Pending 0");
 	vi.advanceTimersByTime(100);
 	bar.update("syncing", "Syncing / Pending 1");
 	vi.runAllTimers();
-	expect(setIcon).toHaveBeenCalledTimes(1);
+	expect(iconChanges()).toEqual(["upload"]);
+
 	bar.update("synced", "Saved to R2 / Pending 0");
 	vi.runAllTimers();
-	expect(setIcon).toHaveBeenLastCalledWith(item.firstElementChild, "cloud");
+	expect(iconChanges()).toEqual(["upload", "cloud"]);
 });
 
 it.each([
 	["offline", "Offline / Pending 2 / Connection lost", "cloud-off"],
 	["paused", "Paused / Pending 2", "pause"],
 	["error", "Error / Pending 2 / HTTP 503", "triangle-alert"],
-] as const)("%s はすぐに表示し、予約済みのアイコン更新を取り消す", (phase, detail, icon) => {
-	const { item, bar } = setup();
+] as const)("shows %s immediately instead of a waiting syncing icon", (phase, detail, icon) => {
+	const bar = syncedBar();
 	bar.update("syncing", "Syncing / Pending 2");
+
 	bar.update(phase, detail);
-	expect(setIcon).toHaveBeenCalledExactlyOnceWith(item.firstElementChild, icon);
-	expect(item.title).toBe(`CF Sync: ${detail}`);
-	expect(item.getAttribute("aria-label")).toBe(item.title);
+	expect(iconChanges()).toEqual([icon]);
+	expect(tooltip()).toBe(`CF Sync: ${detail}`);
+
 	vi.runAllTimers();
-	expect(setIcon).toHaveBeenCalledTimes(1);
+	expect(iconChanges()).toEqual([icon]);
 });
 
-it("プラグイン終了後は予約済みの更新も遅れて届いた通知も表示しない", () => {
-	const { bar } = setup();
+it("drops a waiting icon change when disposed", () => {
+	const bar = syncedBar();
 	bar.update("syncing", "Syncing / Pending 1");
+
 	bar.dispose();
-	bar.update("syncing", "Syncing / Pending 2");
-	expect(vi.getTimerCount()).toBe(0);
-	bar.update("paused", "Paused / Pending 2");
-	expect(setIcon).not.toHaveBeenCalled();
+	vi.runAllTimers();
+
+	expect(iconChanges()).toEqual([]);
 });

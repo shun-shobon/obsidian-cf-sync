@@ -1,4 +1,4 @@
-import { getLanguage, Plugin, setIcon } from "obsidian";
+import { getLanguage, Plugin } from "obsidian";
 import * as v from "valibot";
 
 import { initialSettings, settingsSchema } from "./domain/plugin-settings";
@@ -26,7 +26,7 @@ export default class CFSyncPlugin extends Plugin {
 			config = v.parse(settingsSchema, data);
 		}
 
-		const status = new SyncStatusBar(this.addStatusBarItem(), setIcon);
+		const status = new SyncStatusBar(this.addStatusBarItem());
 		this.register(() => status.dispose());
 		const controller = new PluginController(
 			this.app,

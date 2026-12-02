@@ -1,36 +1,35 @@
 import type { SyncStatus } from "@cf-sync/sync-core/sync/domain/sync-state";
+import { setIcon, setTooltip } from "obsidian";
+import type { IconName } from "obsidian";
 
 import { t } from "../i18n";
 
 export type StatusBarPhase = SyncStatus["phase"] | "disconnected";
 
-const ICONS = {
+const ICONS: Record<StatusBarPhase, IconName> = {
 	disconnected: "unplug",
 	starting: "hourglass",
 	syncing: "upload",
 	synced: "cloud",
+	// A separate icon would switch on every edit, because each edit waits for R2 before it counts as synced.
 	"r2-pending": "cloud",
 	offline: "cloud-off",
 	paused: "pause",
 	error: "triangle-alert",
-} as const satisfies Record<StatusBarPhase, string>;
+};
 
-const ACTIVITY_DELAY_MS = 500;
+const SWITCH_DELAY_MS = 500;
 
 export class SyncStatusBar {
-	private readonly icon: HTMLElement;
-	private displayed: string = ICONS.disconnected;
-	private timer: ReturnType<typeof setTimeout> | undefined;
-	private disposed = false;
+	private readonly iconEl: HTMLElement;
+	private icon?: IconName;
+	private delayedSwitch?: number;
 
-	constructor(
-		private readonly item: HTMLElement,
-		private readonly setIcon: (element: HTMLElement, name: string) => void,
-	) {
-		this.icon = item.ownerDocument.createElement("span");
-		item.append(this.icon, " CF Sync");
-		item.setAttribute("role", "img");
-		this.setIcon(this.icon, this.displayed);
+	constructor(private readonly item: HTMLElement) {
+		const segment = item.createDiv("status-bar-item-segment");
+		this.iconEl = segment.createSpan("status-bar-item-icon");
+		segment.createSpan({ text: "CF Sync" });
+
 		this.update(
 			"disconnected",
 			t(($) => $.ui.disconnected),
@@ -38,41 +37,44 @@ export class SyncStatusBar {
 	}
 
 	update(phase: StatusBarPhase, detail: string): void {
-		if (this.disposed) {
+		setTooltip(this.item, `CF Sync: ${detail}`, { placement: "top" });
+
+		const icon = ICONS[phase];
+
+		if (icon === this.icon) {
+			this.cancelDelayedSwitch();
 			return;
 		}
 
-		const label = `CF Sync: ${detail}`;
-		if (this.item.title !== label) {
-			this.item.title = label;
-			this.item.setAttribute("aria-label", label);
-		}
-
-		const next = ICONS[phase];
-		const enteringSync = this.displayed === ICONS.synced && next === ICONS.syncing;
-		const finishingSync = this.displayed === ICONS.syncing && next === ICONS.synced;
-		if (enteringSync || finishingSync) {
-			this.timer ??= setTimeout(() => {
-				this.timer = undefined;
-				this.show(next);
-			}, ACTIVITY_DELAY_MS);
+		if (!this.switchesOnEveryEdit(icon)) {
+			this.show(icon);
 			return;
 		}
 
-		clearTimeout(this.timer);
-		this.timer = undefined;
-		this.show(next);
+		// Restarting the wait on every notification would keep the icon from switching while edits keep coming.
+		this.delayedSwitch ??= window.setTimeout(() => this.show(icon), SWITCH_DELAY_MS);
 	}
 
 	dispose(): void {
-		this.disposed = true;
-		clearTimeout(this.timer);
+		this.cancelDelayedSwitch();
 	}
 
-	private show(icon: string): void {
-		if (this.displayed !== icon) {
-			this.setIcon(this.icon, icon);
-			this.displayed = icon;
-		}
+	/** Every edit goes from synced to syncing and back within moments, so both directions wait until the phase lasts. */
+	private switchesOnEveryEdit(next: IconName): boolean {
+		const startsSyncing = this.icon === ICONS.synced && next === ICONS.syncing;
+		const finishesSyncing = this.icon === ICONS.syncing && next === ICONS.synced;
+
+		return startsSyncing || finishesSyncing;
+	}
+
+	private show(icon: IconName): void {
+		this.cancelDelayedSwitch();
+		this.icon = icon;
+		setIcon(this.iconEl, icon);
+	}
+
+	private cancelDelayedSwitch(): void {
+		window.clearTimeout(this.delayedSwitch);
+		this.delayedSwitch = undefined;
 	}
 }
