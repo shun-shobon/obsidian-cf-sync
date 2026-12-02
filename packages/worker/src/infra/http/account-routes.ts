@@ -5,6 +5,7 @@ import * as v from "valibot";
 
 import { ownerAccount } from "../env";
 import type { Env } from "../env";
+import { readJson } from "../rpc-json";
 import { unwrapRpcResult } from "../rpc-result";
 
 const nameSchema = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(200));
@@ -26,7 +27,7 @@ accountApiRoutes.get("/devices", async (c) => {
 });
 
 accountApiRoutes.post("/devices", async (c) => {
-	const input = v.parse(namedSchema, await c.req.json());
+	const input = v.parse(namedSchema, await readJson(c.req.raw));
 	const account = ownerAccount(c.env);
 	const result = await account.registerDevice(input);
 
@@ -35,7 +36,7 @@ accountApiRoutes.post("/devices", async (c) => {
 
 accountApiRoutes.patch("/devices/:id", async (c) => {
 	const id = v.parse(idSchema, c.req.param("id"));
-	const { name } = v.parse(renameSchema, await c.req.json());
+	const { name } = v.parse(renameSchema, await readJson(c.req.raw));
 	const account = ownerAccount(c.env);
 	const result = await account.renameDevice({ id, name });
 
@@ -59,7 +60,7 @@ accountApiRoutes.get("/vaults", async (c) => {
 });
 
 accountApiRoutes.post("/vaults", async (c) => {
-	const input = v.parse(namedSchema, await c.req.json());
+	const input = v.parse(namedSchema, await readJson(c.req.raw));
 	const account = ownerAccount(c.env);
 	const result = await account.createVault(input);
 

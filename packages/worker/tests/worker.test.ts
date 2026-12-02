@@ -187,7 +187,7 @@ describe("Vault durable synchronization", () => {
 		s.fail(true);
 		const logged = vi.spyOn(console, "error").mockImplementation(() => {});
 		await s.alarm();
-		expect(logged).toHaveBeenCalledWith({ event: "vault.maintenance.failed", error: "R2 down" });
+		expect(logged).toHaveBeenCalledWith({ event: "vault.maintenance.failed" });
 		logged.mockRestore();
 		expect(s.storage.alarm).toBeGreaterThan(Date.now());
 		expect((await s.snapshot()).r2Revision).toBe(0);
@@ -609,6 +609,19 @@ describe("realtime synchronization", () => {
 		);
 		await s.alarm();
 		expect(s.objects.get(`vaults/${s.vaultId}/files/live.md`)).toBe("base live");
+	});
+
+	it("omits invalid message contents from WebSocket logs", async () => {
+		const s = setup();
+		const ws = socket(s.deviceId);
+		const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			await s.message(ws as unknown as WebSocket, JSON.stringify({ type: "private-input" }));
+			expect(ws.close).toHaveBeenCalledWith(1008, expect.any(String));
+			expect(logged).toHaveBeenCalledExactlyOnceWith({ event: "websocket.message.rejected" });
+		} finally {
+			logged.mockRestore();
+		}
 	});
 
 	it("logs WS operations without paths or content", async () => {

@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { Account } from "../src/infra/durable-objects/account";
 import type { Env } from "../src/infra/env";
@@ -43,6 +43,18 @@ describe("account request validation", () => {
 		const persisted = await app.request("/devices");
 
 		expect(await persisted.json()).toEqual([{ id, name: "Laptop", revoked: false }]);
+	});
+
+	it("rejects malformed JSON without logging request contents", async () => {
+		const app = createAccount();
+		const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const response = await app.request("/devices", { method: "POST", body: "private-request" });
+			expect(response.status).toBe(400);
+			expect(logged).not.toHaveBeenCalled();
+		} finally {
+			logged.mockRestore();
+		}
 	});
 
 	it("rejects malformed device IDs before calling the account", async () => {

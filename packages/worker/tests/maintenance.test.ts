@@ -70,7 +70,7 @@ describe("maintenance deadlines", () => {
 		const archive = {
 			collectUnreferenced: vi
 				.fn()
-				.mockRejectedValueOnce(new Error("R2 down"))
+				.mockRejectedValueOnce(new Error("R2 failure: private/path.md"))
 				.mockResolvedValue(null),
 		} as unknown as R2VaultArchive;
 		const flush = new FlushVault(repository, sockets, archive, maintenance, (action) => action());
@@ -79,7 +79,6 @@ describe("maintenance deadlines", () => {
 		await flush.execute();
 		expect(logged).toHaveBeenCalledExactlyOnceWith({
 			event: "vault.maintenance.failed",
-			error: "R2 down",
 		});
 		logged.mockRestore();
 		expect(await state.getAlarm()).toBeGreaterThan(Date.now());
