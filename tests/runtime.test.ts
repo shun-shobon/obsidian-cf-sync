@@ -409,6 +409,27 @@ describe("client engine against the real DO", () => {
 		}
 	}, 30_000);
 
+	it("uploads a note moved out of an excluded folder as a new file", async () => {
+		const { mf } = await start();
+		const { engine, vault, api } = await createRuntimeClient(mf, { "skip/note.md": "base" });
+
+		try {
+			await engine.start();
+			await request(mf, "/exclusions", { exclusions: ["skip"] }, "PUT");
+			await engine.syncNow();
+
+			await vault.rename("skip/note.md", "note.md");
+			await engine.captureRename("skip/note.md", "note.md");
+			await engine.syncNow();
+
+			const paths = (await api.snapshot()).files.map((file) => file.path);
+			paths.sort();
+			expect(paths).toEqual(["note.md", "skip/note.md"]);
+		} finally {
+			await engine.dispose();
+		}
+	}, 30_000);
+
 	it("keeps a note put back after its deletion reached the server as a recovery copy", async () => {
 		const { mf } = await start();
 		const { engine, vault, api } = await createRuntimeClient(mf, { "note.md": "base" });

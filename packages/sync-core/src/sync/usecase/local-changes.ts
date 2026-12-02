@@ -60,7 +60,8 @@ export class LocalChanges {
 
 	async rename(oldPath: string, path: string): Promise<void> {
 		const file = this.state.data.files.find((candidate) => candidate.path === oldPath);
-		if (!file) {
+		// The server refuses every change to a file under an exclusion, so a file leaving one starts as a new file.
+		if (!file || isExcluded(oldPath, this.state.data.exclusions)) {
 			await this.capture(path);
 
 			return;
