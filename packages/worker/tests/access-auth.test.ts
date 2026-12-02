@@ -55,6 +55,13 @@ describe("Access authentication", () => {
 		},
 	);
 
+	it.each([null, 123])("rejects a non-string subject %j", async (sub) => {
+		const payload = { ...claims, sub } as unknown as JWTPayload;
+		await expect(authenticate(await request(payload), env)).rejects.toMatchObject({
+			kind: "unauthenticated",
+		});
+	});
+
 	it.each(["iss", "aud", "exp", "sub"])("rejects a missing %s claim", async (claim) => {
 		delete claims[claim];
 		await expect(authenticate(await request(claims), env)).rejects.toMatchObject({
@@ -79,6 +86,24 @@ describe("Access authentication", () => {
 		).rejects.toMatchObject({
 			kind: "unauthenticated",
 		});
+	});
+
+	it("uses the signing keys of the configured Access team after an issuer change", async () => {
+		await authenticate(await request(claims), env);
+		const next = { ...env, ACCESS_TEAM_DOMAIN: "next.cloudflareaccess.com" };
+		const payload = { ...claims, iss: "https://next.cloudflareaccess.com" };
+		const jwk = await exportJWK(otherKeys.publicKey);
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => Response.json({ keys: [{ ...jwk, kid: "access-key", alg: "RS256" }] })),
+		);
+
+		await expect(authenticate(await request(payload), next)).rejects.toMatchObject({
+			kind: "unauthenticated",
+		});
+		await expect(
+			authenticate(await request(payload, otherKeys.privateKey), next),
+		).resolves.toBeUndefined();
 	});
 
 	it("rejects an assertion using an unapproved algorithm", async () => {
