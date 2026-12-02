@@ -9,7 +9,7 @@ import type { RemoteValues } from "./settings/remote-settings";
 import { statusText } from "./status";
 
 export class SyncSettingsTab extends PluginSettingTab {
-	private readonly remote: RemoteValues;
+	private remote: RemoteValues;
 
 	constructor(
 		app: App,
@@ -92,8 +92,7 @@ export class SyncSettingsTab extends PluginSettingTab {
 	}
 
 	private clearRemoteValues() {
-		this.remote.devices.clear();
-		this.remote.snapshot.clear();
+		this.remote = remoteValues(this.controller);
 	}
 
 	private renderDeviceName(setting: Setting) {
@@ -141,7 +140,10 @@ export class SyncSettingsTab extends PluginSettingTab {
 			)
 			.addButton((button) =>
 				button.setButtonText(t(($) => $.ui.logout)).onClick(() => {
-					void this.controller.run(() => this.controller.logout());
+					void this.controller.run(async () => {
+						await this.controller.logout();
+						this.refresh();
+					});
 				}),
 			);
 	}

@@ -30,10 +30,6 @@ export class RemoteValue<T> {
 			active = false;
 		};
 	}
-
-	clear(): void {
-		this.value = undefined;
-	}
 }
 
 export interface RemoteValues {

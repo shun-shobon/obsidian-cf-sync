@@ -17,11 +17,15 @@ function createTab() {
 	const account = vi.fn();
 	const deleteDevice = vi.fn(async () => {});
 	const saveDeviceName = vi.fn(async () => {});
+	const logout = vi.fn(async () => {
+		delete controller.config.auth.tokens;
+	});
 	const controller = {
 		config: { server: "https://sync.example.com", auth: { tokens: {} }, vaultId: "vault" },
 		api,
 		account,
 		deleteDevice,
+		logout,
 		saveDeviceName,
 		setDeviceName: vi.fn(async () => {}),
 		run: (operation: () => Promise<void>) => operation(),
@@ -58,6 +62,25 @@ function render(item: SettingDefinitionItem | undefined, setting: Partial<Settin
 }
 
 describe("declarative settings", () => {
+	it("設定を開き直したとき遅れて届いた前回の端末一覧を表示しない", async () => {
+		const { tab, account } = createTab();
+		let finish!: (devices: { id: string; name: string }[]) => void;
+		const devices = vi
+			.fn()
+			.mockReturnValueOnce(
+				new Promise((done) => {
+					finish = done;
+				}),
+			)
+			.mockResolvedValueOnce([{ id: "current", name: "Current" }]);
+		account.mockReturnValue({ devices });
+		render(list(tab, "Devices")[0]);
+		tab.hide();
+		render(list(tab, "Devices")[0]);
+		finish([{ id: "old", name: "Old" }]);
+		await vi.waitFor(() => expect(list(tab, "Devices")[0]).toMatchObject({ name: "Current" }));
+		expect(devices).toHaveBeenCalledTimes(2);
+	});
 	it("indexes local and remote setting names without making network requests", () => {
 		const { tab, api, account } = createTab();
 		expect(names(tab.getSettingDefinitions())).toEqual([
@@ -77,6 +100,29 @@ describe("declarative settings", () => {
 		]);
 		expect(api).not.toHaveBeenCalled();
 		expect(account).not.toHaveBeenCalled();
+	});
+
+	it("設定からログアウトしたらリモート端末の操作をその場で閉じる", async () => {
+		const { tab, update } = createTab();
+		const actions: (() => void)[] = [];
+		const button = {
+			setButtonText: () => button,
+			onClick: (action: () => void) => actions.push(action),
+		};
+		const auth = tab
+			.getSettingDefinitions()
+			.flatMap((item) => ("items" in item ? (item.items ?? []) : []))
+			.find((item) => "name" in item && item.name === "Authentication");
+		const setting = {
+			addButton: (configure: (component: typeof button) => unknown) => {
+				configure(button);
+				return setting;
+			},
+		};
+		render(auth, setting as never);
+		actions[1]!();
+		await vi.waitFor(() => expect(update).toHaveBeenCalledOnce());
+		expect(names(tab.getSettingDefinitions())).not.toContain("Devices");
 	});
 
 	it("does not render a remote response after the setting has been torn down", async () => {
