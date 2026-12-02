@@ -297,6 +297,29 @@ describe("Vault durable synchronization", () => {
 		expect(edited.file?.id).not.toBe(a.fileId);
 	});
 
+	it("accepts a move of a deleted file without changing anything", async () => {
+		const s = setup();
+		const a = create("old/a.md", "text");
+		await s.operation(a);
+		await s.operation({
+			type: "delete",
+			opId: crypto.randomUUID(),
+			fileId: a.fileId,
+			baseRevision: 1,
+		});
+
+		const moved = await s.operation({
+			type: "move",
+			opId: crypto.randomUUID(),
+			fileId: a.fileId,
+			basePathRevision: 1,
+			path: "new/a.md",
+		});
+
+		expect(moved).toMatchObject({ file: null, conflict: false, revision: 2 });
+		expect((await s.snapshot()).files).toEqual([]);
+	});
+
 	it("keeps existing R2 copies when excluded and rejects changes under exclusions", async () => {
 		const s = setup();
 		await s.operation(create("folder/a.md", "keep"));

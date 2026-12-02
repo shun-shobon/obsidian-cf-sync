@@ -383,6 +383,32 @@ describe("client engine against the real DO", () => {
 		}
 	}, 30_000);
 
+	it("applies another device's deletion to a note that was renamed here meanwhile", async () => {
+		const { mf } = await start();
+		const left = await createRuntimeClient(mf, { "old/note.md": "base" });
+		const right = await createRuntimeClient(mf, {});
+
+		try {
+			await left.engine.start();
+			await right.engine.start();
+			left.engine.pause();
+			await right.vault.remove("old/note.md");
+			await right.engine.captureDelete("old/note.md");
+			await right.engine.syncNow();
+
+			await left.vault.rename("old/note.md", "new/note.md");
+			await left.engine.captureRename("old/note.md", "new/note.md");
+			await left.engine.resume();
+			await left.engine.syncNow();
+
+			expect([...left.vault.files.keys()]).toEqual([]);
+			expect((await left.api.snapshot()).files).toEqual([]);
+		} finally {
+			await left.engine.dispose();
+			await right.engine.dispose();
+		}
+	}, 30_000);
+
 	it("keeps a note put back after its deletion reached the server as a recovery copy", async () => {
 		const { mf } = await start();
 		const { engine, vault, api } = await createRuntimeClient(mf, { "note.md": "base" });
