@@ -170,6 +170,34 @@ describe("documents held by an editor", () => {
 		});
 	});
 
+	it("keeps text typed while another remotely deleted file is being removed", async () => {
+		const server = new Server();
+		const vault = new Vault();
+		await vault.write("first.md", encode("first"));
+		await vault.write("second.md", encode("second"));
+		const engine = client(server, vault);
+		await engine.start();
+		const doc = (await engine.ensureDoc("second.md", () => true))!;
+		const second = [...server.docs.values()].find(({ file }) => file.path === "second.md")!;
+
+		server.docs.clear();
+		server.revision++;
+		const remove = vault.remove.bind(vault);
+		vault.remove = async (path) => {
+			if (path === "first.md") {
+				doc.getText("content").insert(6, " typed");
+			}
+			await remove(path);
+		};
+		await engine.syncNow();
+
+		expect(await vault.exists("first.md")).toBe(false);
+		expect(await vault.exists("second.md")).toBe(true);
+		await vi.waitFor(() => {
+			expect(server.operations.at(-1)).toMatchObject({ type: "edit", fileId: second.file.id });
+		});
+	});
+
 	it("restores sent editor text that was never saved before a restart", async () => {
 		const { server, vault, store, engine, remote } = await started();
 		const doc = (await engine.ensureDoc("note.md", () => true))!;

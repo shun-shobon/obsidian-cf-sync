@@ -205,9 +205,13 @@ export class ReconcileVault {
 	}
 
 	private async removeDeleted(local: LocalFile, paths: Set<string>): Promise<void> {
+		const inEditor = local.kind === "text" && this.documents.isRetained(local.id);
+		if (inEditor && (await this.captureEditorChange(local))) {
+			return;
+		}
+
 		if (paths.has(local.path)) {
 			// An editor's unsaved text is already in the document, so a lagging disk is not a local change.
-			const inEditor = local.kind === "text" && this.documents.isRetained(local.id);
 			if (!inEditor && (await this.hasDiskChange(local))) {
 				await this.changes.capture(local.path);
 
@@ -219,6 +223,13 @@ export class ReconcileVault {
 
 		this.state.forgetFile(local.id);
 		await this.documents.discard(local.id);
+	}
+
+	/** Text typed while this step ran, or waited for its turn, has not reached the queue yet. */
+	private async captureEditorChange(local: LocalFile): Promise<boolean> {
+		await this.changes.editorChanged(local, this.documents.get(local.id)!);
+
+		return this.hasPending(local.id);
 	}
 
 	private async hasDiskChange(local: LocalFile): Promise<boolean> {
