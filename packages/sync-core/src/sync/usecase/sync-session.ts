@@ -1,4 +1,4 @@
-import type { FileRecord, Snapshot } from "@cf-sync/protocol";
+import type { FileRecord, Operation, OperationResult, Snapshot } from "@cf-sync/protocol";
 import type * as Y from "yjs";
 
 import type { LocalFile, SyncStatus } from "../domain/sync-state";
@@ -8,6 +8,7 @@ import { LocalChanges } from "./local-changes";
 import { ReceiveFile } from "./receive-file";
 import { ReconcileVault } from "./reconcile-vault";
 import { RecoverIncoming } from "./recover-incoming";
+import { SendPending } from "./send-pending";
 import type { SyncOnceOptions } from "./sync-once-options";
 
 export interface SyncSessionHooks {
@@ -56,19 +57,36 @@ export class SyncSession {
 			this.documents,
 			this.changes,
 			this.receive,
-			(work) => this.enqueue(work),
+			this.enqueue,
 			hooks.confirmInitial,
 		);
 		this.recovery = new RecoverIncoming(this.state, vault, this.documents, this.changes);
 	}
 
-	enqueue<T>(work: () => T | Promise<T>): Promise<T> {
-		const result = this.serial.then(work);
+	createSender(
+		operate: (operation: Operation) => Promise<OperationResult>,
+		onAcknowledged?: (operation: Operation, result: OperationResult) => void,
+	): SendPending {
+		return new SendPending(
+			this.state,
+			this.options.api,
+			this.documents,
+			this.enqueue,
+			operate,
+			onAcknowledged,
+		);
+	}
+
+	readonly enqueue = <T>(work: () => T | Promise<T>, signal?: AbortSignal): Promise<T> => {
+		const result = this.serial.then(() => {
+			signal?.throwIfAborted();
+			return work();
+		});
 		// The caller receives the failure; later work must still run.
 		this.serial = result.catch(() => {});
 
 		return result;
-	}
+	};
 
 	idle(): Promise<unknown> {
 		return this.serial;
@@ -88,7 +106,7 @@ export class SyncSession {
 		this.state.data.exclusions = snapshot.exclusions;
 
 		await this.recoverLocalChanges();
-		await this.reconcile.initialize(snapshot, () => true);
+		await this.reconcile.initialize(snapshot);
 
 		return snapshot;
 	}

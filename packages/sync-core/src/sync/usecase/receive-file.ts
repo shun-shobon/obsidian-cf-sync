@@ -1,5 +1,5 @@
 import { conflictPath, digest } from "@cf-sync/protocol";
-import type { FileRecord } from "@cf-sync/protocol";
+import type { FileRecord, ServerMessage } from "@cf-sync/protocol";
 import { fromUint8Array, toUint8Array } from "js-base64";
 import * as Y from "yjs";
 
@@ -41,6 +41,18 @@ export class ReceiveFile {
 		private readonly documents: Documents,
 		private readonly changes: LocalChanges,
 	) {}
+
+	async fetchChange(
+		message: Extract<ServerMessage, { type: "changed" | "text" }>,
+	): Promise<FetchedFile> {
+		if (
+			message.type === "text" &&
+			this.state.data.files.some((file) => file.id === message.fileId)
+		) {
+			return { file: message.file, content: { kind: "text", update: message.update } };
+		}
+		return await this.fetch(message.fileId);
+	}
 
 	async fetch(fileId: string): Promise<FetchedFile> {
 		const document = await this.api.document(fileId);

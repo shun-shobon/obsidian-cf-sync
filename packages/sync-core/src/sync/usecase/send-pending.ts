@@ -18,24 +18,27 @@ interface Claimed {
 }
 
 export class SendPending {
-	private readonly inFlight = new Set<string>();
-	private readonly lanes = new Map<Lane, Promise<void>>();
+	private readonly lanes = new Map<
+		Lane,
+		{ signal: AbortSignal | undefined; task: Promise<void> }
+	>();
 
 	constructor(
 		private readonly state: SyncState,
 		private readonly api: RestApiPort,
 		private readonly documents: Documents,
-		private readonly serialize: <T>(work: () => Promise<T>) => Promise<T>,
+		private readonly serialize: <T>(work: () => Promise<T>, signal?: AbortSignal) => Promise<T>,
 		private readonly operate: (operation: Operation) => Promise<OperationResult>,
-		private readonly onAcknowledged: (operation: Operation, result: OperationResult) => void,
+		private readonly onAcknowledged?: (operation: Operation, result: OperationResult) => void,
 	) {}
 
-	async run(isActive: () => boolean): Promise<void> {
-		while (isActive()) {
+	async run(signal?: AbortSignal): Promise<void> {
+		for (;;) {
+			signal?.throwIfAborted();
 			const before = this.state.data.pending.map((op) => op.opId).join(",");
 			const results = await Promise.allSettled([
-				this.runLane("text", isActive),
-				this.runLane("other", isActive),
+				this.runLane("text", signal),
+				this.runLane("other", signal),
 			]);
 			for (const result of results) {
 				if (result.status === "rejected") {
@@ -49,36 +52,34 @@ export class SendPending {
 		}
 	}
 
-	private runLane(lane: Lane, isActive: () => boolean): Promise<void> {
-		let running = this.lanes.get(lane);
-		if (!running) {
-			running = this.drainLane(lane, isActive).finally(() => {
-				this.lanes.delete(lane);
-			});
-			this.lanes.set(lane, running);
+	private async runLane(lane: Lane, signal?: AbortSignal): Promise<void> {
+		const running = this.lanes.get(lane);
+		if (running) {
+			if (running.signal === signal) {
+				await running.task;
+				return;
+			}
+
+			// An old transfer must settle before retrying its opId; its error belongs to its own connection.
+			await running.task.catch(() => {});
+			signal?.throwIfAborted();
+			await this.runLane(lane, signal);
+			return;
 		}
 
-		return running;
+		const task = this.drainLane(lane, signal).finally(() => this.lanes.delete(lane));
+		this.lanes.set(lane, { signal, task });
+		await task;
 	}
 
-	private async drainLane(lane: Lane, isActive: () => boolean): Promise<void> {
-		while (isActive()) {
-			const claimed = await this.serialize(async () => {
-				if (!isActive()) {
-					return undefined;
-				}
-
-				return await this.claimNext(lane);
-			});
+	private async drainLane(lane: Lane, signal?: AbortSignal): Promise<void> {
+		for (;;) {
+			const claimed = await this.serialize(() => this.claimNext(lane), signal);
 			if (!claimed) {
 				return;
 			}
 
-			try {
-				await this.send(claimed, isActive);
-			} finally {
-				this.inFlight.delete(claimed.operation.fileId);
-			}
+			await this.send(claimed, signal);
 		}
 	}
 
@@ -89,7 +90,6 @@ export class SendPending {
 		}
 
 		await this.markAttempted(next.operation);
-		this.inFlight.add(next.operation.fileId);
 
 		return { operation: structuredClone(next.operation), local: next.local };
 	}
@@ -102,7 +102,7 @@ export class SendPending {
 				continue;
 			}
 			seen.add(operation.fileId);
-			if (laneOf(operation) !== lane || this.inFlight.has(operation.fileId)) {
+			if (laneOf(operation) !== lane) {
 				continue;
 			}
 			const local = this.state.data.files.find((file) => file.id === operation.fileId);
@@ -116,26 +116,19 @@ export class SendPending {
 		return undefined;
 	}
 
-	private async send({ operation, local }: Claimed, isActive: () => boolean): Promise<void> {
+	private async send({ operation, local }: Claimed, signal?: AbortSignal): Promise<void> {
 		// Network and attachment transfers never hold the local state queue.
+		signal?.throwIfAborted();
 		await this.uploadContent(operation);
-		if (!isActive()) {
-			return;
-		}
+		signal?.throwIfAborted();
 		const result = await this.operate(operation);
-		if (!isActive()) {
-			return;
-		}
 		await this.serialize(async () => {
-			if (!isActive()) {
-				return;
-			}
 			await this.acknowledge(operation, result, local);
-			this.onAcknowledged(operation, result);
+			this.onAcknowledged?.(operation, result);
 			if ("content" in operation && operation.content.kind === "blob") {
 				await this.state.store.delete(blobKey(operation.content.blob.key));
 			}
-		});
+		}, signal);
 	}
 
 	private async uploadContent(operation: Operation): Promise<void> {

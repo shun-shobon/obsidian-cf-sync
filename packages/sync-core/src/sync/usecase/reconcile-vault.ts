@@ -31,7 +31,7 @@ export class ReconcileVault {
 		private readonly documents: Documents,
 		private readonly changes: LocalChanges,
 		private readonly receive: ReceiveFile,
-		private readonly serialize: <T>(work: () => T | Promise<T>) => Promise<T>,
+		private readonly serialize: <T>(work: () => T | Promise<T>, signal?: AbortSignal) => Promise<T>,
 		private readonly confirmInitial: (paths: string[]) => Promise<boolean>,
 	) {}
 
@@ -39,48 +39,39 @@ export class ReconcileVault {
 	 * The confirmation and downloads run outside the state queue so editors and captures keep working,
 	 * which means every queued step must recheck what it planned against the current state.
 	 */
-	async initialize(snapshot: Snapshot, isActive: () => boolean): Promise<boolean> {
-		const plan = await this.serialize(() => this.planInitial(snapshot, isActive));
-		if (plan === "initialized") {
+	async initialize(snapshot: Snapshot, signal?: AbortSignal): Promise<boolean> {
+		const plan = await this.serialize(() => this.planInitial(snapshot), signal);
+		signal?.throwIfAborted();
+		if (!plan) {
 			return true;
 		}
 
-		if (plan === "inactive" || !(await this.confirmCollisions(plan.collisions))) {
+		if (!(await this.confirmCollisions(plan.collisions))) {
 			return false;
 		}
 
 		for (const identical of plan.identical) {
-			if (!isActive()) {
-				return false;
-			}
+			signal?.throwIfAborted();
 
 			const fetched = await this.receive.fetch(identical.remote.id);
-			await this.serialize(() => this.adoptIdentical(identical, fetched, isActive));
+			await this.serialize(() => this.adoptIdentical(identical, fetched), signal);
 		}
 
 		return await this.serialize(async () => {
-			if (!isActive()) {
-				return false;
-			}
-
 			this.state.data.initialized = true;
 			await this.state.persist();
 
 			return true;
-		});
+		}, signal);
 	}
 
-	async run(snapshot: Snapshot, isActive: () => boolean): Promise<void> {
+	async run(snapshot: Snapshot, signal?: AbortSignal): Promise<void> {
 		await this.serialize(() => {
 			this.state.data.exclusions = snapshot.exclusions;
-		});
+		}, signal);
 
 		for (const remote of snapshot.files) {
-			if (!isActive()) {
-				return;
-			}
-
-			const needed = await this.serialize(() => this.needsFetch(remote, snapshot));
+			const needed = await this.serialize(() => this.needsFetch(remote, snapshot), signal);
 			if (!needed) {
 				continue;
 			}
@@ -88,37 +79,26 @@ export class ReconcileVault {
 			// Fetch attachments outside the state queue so active editors keep working.
 			const fetched = await this.receive.fetch(remote.id);
 			await this.serialize(async () => {
-				if (!isActive() || this.hasPending(remote.id)) {
+				if (this.hasPending(remote.id)) {
 					return;
 				}
 
 				await this.receive.run(fetched);
-			});
+			}, signal);
 		}
 
 		await this.serialize(async () => {
-			if (!isActive()) {
-				return;
-			}
-
 			await this.removeDeletedFiles(snapshot);
 			this.state.data.revision = Math.max(this.state.data.revision, snapshot.revision);
 			this.state.data.r2Revision = Math.max(this.state.data.r2Revision, snapshot.r2Revision);
 			await this.state.persist();
-		});
+		}, signal);
 	}
 
-	private planInitial(
-		snapshot: Snapshot,
-		isActive: () => boolean,
-	): InitialPlan | "initialized" | "inactive" {
-		if (!isActive()) {
-			return "inactive";
-		}
-
+	private planInitial(snapshot: Snapshot): InitialPlan | undefined {
 		this.state.data.exclusions = snapshot.exclusions;
 		if (this.state.data.initialized) {
-			return "initialized";
+			return undefined;
 		}
 
 		const remoteByPath = new Map(snapshot.files.map((file) => [file.path, file]));
@@ -157,12 +137,8 @@ export class ReconcileVault {
 		return confirmed;
 	}
 
-	private async adoptIdentical(
-		identical: IdenticalFile,
-		fetched: FetchedFile,
-		isActive: () => boolean,
-	): Promise<void> {
-		if (!isActive() || this.state.data.initialized) {
+	private async adoptIdentical(identical: IdenticalFile, fetched: FetchedFile): Promise<void> {
+		if (this.state.data.initialized) {
 			return;
 		}
 

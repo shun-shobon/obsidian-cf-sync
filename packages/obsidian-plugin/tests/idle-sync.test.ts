@@ -140,6 +140,67 @@ it("stops retrying when the server rejects the WebSocket", async () => {
 	expect(vi.getTimerCount()).toBe(0);
 });
 
+it("keeps the paused status when an R2 notification was already queued", async () => {
+	const { engine, sockets, statuses, store } = setup();
+	await engine.start();
+
+	sockets[0]!.message({ type: "r2", revision: 7 });
+	engine.pause();
+	await settled(engine);
+
+	expect(statuses.at(-1)).toBe("paused");
+	expect((await store.load())!.r2Revision).toBe(0);
+});
+
+it("starts a paused vault without replacing its paused status", async () => {
+	const { engine, statuses, connect } = setup();
+	engine.pause();
+	await engine.start();
+
+	expect(statuses.at(-1)).toBe("paused");
+	expect(connect).not.toHaveBeenCalled();
+});
+
+it("retries a pending operation when its previous connection fails after resume", async () => {
+	const { engine, server, snapshot, statuses, store, vault } = setup();
+	await engine.start();
+	const snapshotsBeforeResume = snapshot.mock.calls.length;
+	let reject!: (error: Error) => void;
+	const pending = new Promise<never>((_resolve, fail) => {
+		reject = fail;
+	});
+	const operate = vi.spyOn(server.api, "operate").mockImplementationOnce(() => pending);
+	await vault.write("note.md", new TextEncoder().encode("local"));
+	await engine.capture("note.md");
+	await vi.advanceTimersByTimeAsync(50);
+	await vi.waitFor(() => expect(operate).toHaveBeenCalledOnce());
+
+	engine.pause();
+	const resuming = engine.resume();
+	await vi.waitFor(() => expect(snapshot).toHaveBeenCalledTimes(snapshotsBeforeResume + 1));
+	await settled(engine);
+	reject(new Error("old connection failed"));
+	await resuming;
+	await vi.advanceTimersByTimeAsync(250);
+	await vi.waitFor(async () => expect((await store.load())!.pending).toHaveLength(0));
+
+	expect(statuses).not.toContain("error");
+	expect(server.docs.size).toBe(1);
+	expect(operate.mock.calls[1]?.[0].opId).toBe(operate.mock.calls[0]?.[0].opId);
+});
+
+it("retains the error status while capturing edits after a permanent failure", async () => {
+	const { engine, sockets, statuses, vault, store } = setup();
+	await engine.start();
+	sockets[0]!.disconnect(new Error("revoked"));
+	await vault.write("offline.md", new TextEncoder().encode("edited"));
+	await engine.capture("offline.md");
+
+	expect((await store.load())!.pending).toHaveLength(1);
+	expect(statuses.at(-1)).toBe("error");
+	expect(vi.getTimerCount()).toBe(0);
+});
+
 it("stops retrying when authentication is rejected", async () => {
 	const { engine, snapshot, connect } = setup();
 	snapshot.mockRejectedValue(new Error("revoked"));

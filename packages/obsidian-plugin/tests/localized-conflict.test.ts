@@ -91,7 +91,7 @@ it.each(cases)(
 					(work) => work(),
 					(pendingOperation) => api.operate(pendingOperation),
 					() => {},
-				).run(() => true);
+				).run();
 				expect(onConflict).toHaveBeenCalledWith(result.file, expected);
 				expect((await store.load())?.pending).toEqual([]);
 				expect(state.data.files[0]?.id).toBe(operation.fileId);
