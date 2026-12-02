@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { SyncOnce } from "@cf-sync/sync-core/sync/usecase/sync-once";
@@ -135,12 +135,37 @@ it("returns exit 2 and JSON conflict details from the sync result", async () => 
 	expect(JSON.parse(f.output.pop()!)).toHaveProperty("conflicts", [conflict]);
 });
 
-it("dry-run のオプションを誤入力しても通常同期を開始しない", async () => {
+it("--dry-run の綴りを誤ったら、通常の同期を始めずに誤ったオプションを知らせる", async () => {
 	const f = await fixture();
 	await f.initialize();
+	f.output.length = 0;
 	const run = vi.spyOn(SyncOnce.prototype, "run");
+
 	expect(await f.invoke(["sync", f.root, "--dryrun"])).toBe(1);
+
 	expect(run).not.toHaveBeenCalled();
+	expect(f.output).toEqual(["Unknown option: --dryrun. See --help."]);
+});
+
+it("認証情報の環境変数が欠けていたら、設定する変数名を知らせる", async () => {
+	const f = await fixture();
+	const env = { ...f.env, CF_ACCESS_CLIENT_ID: "" };
+
+	expect(await f.invoke(["config", "--server", origin], env)).toBe(1);
+
+	expect(f.output).toEqual(["Set both CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET."]);
+});
+
+it("保存した認証設定が壊れていたら、内容を引用せずに設定ファイルの場所を知らせる", async () => {
+	const f = await fixture();
+	const configFile = join(f.env.XDG_CONFIG_HOME, "obsidian-cf-sync/config.json");
+	await mkdir(dirname(configFile), { recursive: true });
+	await writeFile(configFile, `{"${origin}": {"clientId": "id", "clientSecret": service-secret}}`);
+	const env = { XDG_CONFIG_HOME: f.env.XDG_CONFIG_HOME };
+
+	expect(await f.invoke(["vault", "list", "--server", origin], env)).toBe(1);
+
+	expect(f.output).toEqual([`Invalid Service Token configuration: ${configFile}`]);
 });
 
 it("uses Citty help and error handling from the bundled entry point", async () => {
@@ -169,48 +194,10 @@ it("uses Citty help and error handling from the bundled entry point", async () =
 	expect(result.status).toBe(1);
 	expect(result.stderr).toContain("Unknown command unknown-command");
 
-	const env = {
-		...process.env,
-		CF_ACCESS_CLIENT_ID: "",
-		CF_ACCESS_CLIENT_SECRET: "test-key",
-		XDG_CONFIG_HOME: f.env.XDG_CONFIG_HOME,
-	};
-	const config = spawnSync(process.execPath, [executable, "config", "--server", origin], {
-		env,
-		encoding: "utf8",
-	});
-	expect(config.status).toBe(1);
-	expect(config.stderr).not.toContain(env.CF_ACCESS_CLIENT_SECRET);
-	expect(config.stderr).toContain("CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET");
-	expect(config.stderr).not.toContain(executable);
-
-	const missingVault = spawnSync(process.execPath, [executable, "sync", f.root], {
-		encoding: "utf8",
-	});
-	expect(missingVault.status).toBe(1);
-	expect(missingVault.stderr).toContain("ENOENT");
-	expect(missingVault.stderr).not.toContain(f.root);
-
-	await f.invoke(["config", "--server", origin]);
-	const configFile = join(f.env.XDG_CONFIG_HOME, "obsidian-cf-sync/config.json");
-	for (const invalidConfig of [
-		JSON.stringify({ [origin]: { clientSecret: env.CF_ACCESS_CLIENT_SECRET } }),
-		env.CF_ACCESS_CLIENT_SECRET,
-	]) {
-		await writeFile(configFile, invalidConfig);
-		const list = spawnSync(process.execPath, [executable, "vault", "list", "--server", origin], {
-			env: {
-				...process.env,
-				XDG_CONFIG_HOME: f.env.XDG_CONFIG_HOME,
-				CF_ACCESS_CLIENT_ID: undefined,
-				CF_ACCESS_CLIENT_SECRET: undefined,
-			},
-			encoding: "utf8",
-		});
-		expect(list.status).toBe(1);
-		expect(list.stderr).not.toContain(env.CF_ACCESS_CLIENT_SECRET);
-		expect(list.stderr).toContain("Invalid Service Token configuration");
-	}
+	const failure = spawnSync(process.execPath, [executable, "sync", f.root], { encoding: "utf8" });
+	expect(failure.status).toBe(1);
+	expect(failure.stderr).toContain("ENOENT");
+	expect(failure.stderr).not.toContain("    at ");
 });
 
 it("lets Citty reject missing required arguments and unknown subcommands", async () => {

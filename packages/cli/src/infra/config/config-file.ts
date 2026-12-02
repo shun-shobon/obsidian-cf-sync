@@ -19,15 +19,18 @@ function configPath(env: NodeJS.ProcessEnv): string {
 }
 
 export async function readConfig(env: NodeJS.ProcessEnv): Promise<Config> {
-	const text = await ifExists(readFile(configPath(env), "utf8"));
+	const path = configPath(env);
+	const text = await ifExists(readFile(path, "utf8"));
 
 	if (text === undefined) {
 		return {};
 	}
 
 	const result = v.safeParse(configSchema, text);
+
+	// The parser's own message quotes the text around the error, which can be part of a Service Token.
 	if (!result.success) {
-		throw new Error("Invalid Service Token configuration. Check config.json.");
+		throw new Error(`Invalid Service Token configuration: ${path}`);
 	}
 
 	return result.output;

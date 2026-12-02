@@ -9,6 +9,7 @@ export function requireEnvironmentCredentials(env: NodeJS.ProcessEnv): Credentia
 		clientId: env["CF_ACCESS_CLIENT_ID"],
 		clientSecret: env["CF_ACCESS_CLIENT_SECRET"],
 	});
+
 	if (!result.success) {
 		throw new Error("Set both CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET.");
 	}

@@ -1,35 +1,23 @@
 import { defineCommand } from "citty";
 import type { ArgsDef, CommandContext, CommandDef } from "citty";
-import { isValiError } from "valibot";
 
 import type { CliContext } from "./context";
 
-export function requireSubcommandFirst({ rawArgs }: { rawArgs: string[] }) {
-	if (rawArgs[0]?.startsWith("-") === true) {
-		throw new Error("Place options after the command. See --help for usage.");
-	}
-}
+type ActionDef<T extends ArgsDef> = Omit<CommandDef<T>, "args" | "run"> & {
+	args: T;
+	run: (context: CommandContext<T>) => Promise<void>;
+};
 
-export function defineAction<const T extends ArgsDef>(
-	context: CliContext,
-	command: Omit<CommandDef<T>, "args" | "run"> & {
-		args: T;
-		run: (args: CommandContext<T>) => Promise<void>;
-	},
-) {
-	const options = new Set(["_", ...Object.keys(command.args)]);
-	for (const name of Object.keys(command.args)) {
-		options.add(name.replaceAll(/-([a-z])/gu, (_, letter: string) => letter.toUpperCase()));
-	}
+/** Defines a command that reports a failure as its message and exit code 1. */
+export function defineAction<const T extends ArgsDef>(context: CliContext, command: ActionDef<T>) {
 	return defineCommand({
 		...command,
-		async run(args) {
+		async run(commandContext) {
 			try {
-				if (Object.keys(args.args).some((name) => !options.has(name))) {
-					throw new Error("Unknown option. See --help for supported options.");
-				}
-				await command.run(args);
+				rejectUnknownOptions(command.args, commandContext.args);
+				await command.run(commandContext);
 			} catch (error) {
+				// An error left to citty is printed with its stack trace and every field it carries.
 				context.error(errorMessage(error));
 				context.exitCode = 1;
 			}
@@ -37,16 +25,46 @@ export function defineAction<const T extends ArgsDef>(
 	});
 }
 
+// citty ignores options it does not know, so a mistyped --dry-run would start a real synchronization.
+function rejectUnknownOptions(definitions: ArgsDef, args: Record<string, unknown>) {
+	const known = new Set(["_"]);
+
+	for (const name of Object.keys(definitions)) {
+		known.add(name);
+		known.add(camelCase(name));
+	}
+
+	const unknown = Object.keys(args).filter((name) => !known.has(name));
+
+	if (unknown.length > 0) {
+		throw new Error(`Unknown option: ${unknown.map(flag).join(", ")}. See --help.`);
+	}
+}
+
+// citty also accepts each option in camelCase, such as --dryRun.
+function camelCase(name: string): string {
+	return name.replaceAll(/-([a-z])/gu, (_match, letter: string) => letter.toUpperCase());
+}
+
+function flag(name: string): string {
+	if (name.length === 1) {
+		return `-${name}`;
+	}
+
+	return `--${name}`;
+}
+
 function errorMessage(error: unknown): string {
-	if (error instanceof SyntaxError || isValiError(error)) {
-		return "Invalid data received or stored.";
-	}
-	if (error instanceof Error && "syscall" in error && "code" in error) {
-		return `File operation failed (${String(error.syscall)}, ${String(error.code)}).`;
-	}
 	if (error instanceof Error) {
 		return error.message;
 	}
 
-	return "Command failed.";
+	return String(error);
+}
+
+// citty drops options written before the subcommand name without reporting them.
+export function requireSubcommandFirst({ rawArgs }: { rawArgs: string[] }) {
+	if (rawArgs[0]?.startsWith("-") === true) {
+		throw new Error("Place options after the command. See --help.");
+	}
 }

@@ -106,7 +106,7 @@ async function listFiles(directory: string, prefix: string): Promise<string[]> {
 		const path = prefix + entry.name;
 
 		if (entry.isSymbolicLink()) {
-			throw new Error("Symbolic link is not supported");
+			throw new Error(`Symbolic link is not supported: ${path}`);
 		}
 
 		if (entry.isDirectory()) {
@@ -115,7 +115,7 @@ async function listFiles(directory: string, prefix: string): Promise<string[]> {
 		}
 
 		if (!entry.isFile()) {
-			throw new Error("Unsupported file type");
+			throw new Error(`Unsupported file type: ${path}`);
 		}
 
 		paths.push(path);
