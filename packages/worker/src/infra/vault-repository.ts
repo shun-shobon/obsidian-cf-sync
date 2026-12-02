@@ -70,14 +70,8 @@ export class VaultRepository {
 		return stored;
 	}
 
-	async deletedTextUpdate(id: string): Promise<string | undefined> {
-		const stored = await this.storage.get<StoredTextFile>(`deleted:${id}`);
-
-		if (!stored) {
-			return undefined;
-		}
-
-		return await this.textUpdate(stored);
+	deletedText(id: string): Promise<StoredTextFile | undefined> {
+		return this.storage.get<StoredTextFile>(`deleted:${id}`);
 	}
 
 	operationResult(id: string): Promise<OperationResult | undefined> {

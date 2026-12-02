@@ -706,6 +706,11 @@ describe("realtime synchronization", () => {
 			baseRevision: 1,
 		});
 		s.restart();
+		const replacement = { ...op, opId: crypto.randomUUID(), content: text("unrelated") };
+		await expect(s.operation(replacement)).rejects.toMatchObject({ kind: "conflict" });
+		expect((await s.snapshot()).revision).toBe(2);
+		expect((await s.operation(op)).revision).toBe(1);
+
 		const result = await s.operation({
 			type: "edit",
 			opId: crypto.randomUUID(),

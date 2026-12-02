@@ -30,6 +30,11 @@ export async function applyContentChange(
 	repository: VaultRepository,
 	blobs: BlobStorage,
 ): Promise<OperationOutcome> {
+	const previous = current ?? (await repository.deletedText(operation.fileId));
+	if (operation.type === "create" && previous) {
+		throw new ApplicationError("conflict", "File id already exists");
+	}
+
 	const target = resolveTarget(operation, current, files);
 	let pathRevision = nextRevision;
 	let conflict = target.conflict;
@@ -39,7 +44,11 @@ export async function applyContentChange(
 		conflict ||= current.file.conflict;
 	}
 
-	const previousText = await previousTextUpdate(operation, current, target, repository);
+	let previousText: string | undefined;
+	if (operation.content.kind === "text" && previous && !("blob" in previous)) {
+		previousText = await repository.textUpdate(previous);
+	}
+
 	const base = {
 		id: target.id,
 		path: target.path,
@@ -62,10 +71,6 @@ function resolveTarget(
 	current: StoredFile | undefined,
 	files: StoredFile[],
 ): ContentTarget {
-	if (operation.type === "create" && current) {
-		throw new ApplicationError("conflict", "File id already exists");
-	}
-
 	const path = current?.file.path ?? operation.path;
 	const deleted = operation.type === "edit" && !current;
 	const changedKind = current !== undefined && current.file.kind !== operation.content.kind;
@@ -96,31 +101,6 @@ function hasStaleBlobEdit(operation: ContentOperation, current: StoredFile | und
 	}
 
 	return operation.baseRevision !== current.file.revision;
-}
-
-async function previousTextUpdate(
-	operation: ContentOperation,
-	current: StoredFile | undefined,
-	target: ContentTarget,
-	repository: VaultRepository,
-): Promise<string | undefined> {
-	if (operation.content.kind !== "text") {
-		return undefined;
-	}
-
-	if (!current) {
-		if (operation.type !== "edit") {
-			return undefined;
-		}
-
-		return await repository.deletedTextUpdate(operation.fileId);
-	}
-
-	if (!target.merge || "blob" in current) {
-		return undefined;
-	}
-
-	return await repository.textUpdate(current);
 }
 
 async function prepareWrite(
