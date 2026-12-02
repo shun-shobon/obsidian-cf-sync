@@ -241,6 +241,23 @@ it.each([
 	expectLastStatus(3);
 });
 
+it("waits for the reconnect backoff instead of reconnecting on each change made offline", async () => {
+	const { engine, server, vault, sockets, connect } = setup();
+	await engine.start();
+	server.offline = true;
+	sockets[0]!.disconnect(new ConnectionError("lost"));
+
+	await vault.write("note.md", new TextEncoder().encode("offline edit"));
+	await engine.capture("note.md");
+	await vi.advanceTimersByTimeAsync(999);
+	expect(connect).toHaveBeenCalledTimes(1);
+
+	server.offline = false;
+	await vi.advanceTimersByTimeAsync(1);
+	await vi.waitFor(() => expect(server.docs.size).toBe(1));
+	expect(connect).toHaveBeenCalledTimes(2);
+});
+
 it("stops retrying when authentication is rejected", async () => {
 	const { engine, snapshot, connect } = setup();
 	snapshot.mockRejectedValue(new Error("revoked"));

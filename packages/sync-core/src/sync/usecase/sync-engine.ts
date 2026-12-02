@@ -259,7 +259,8 @@ export class SyncEngine {
 	}
 
 	private schedule(delay?: number): void {
-		if (this.stopped) {
+		// While offline the retry timer is already running, and a new change must not cut its backoff short.
+		if (this.stopped || this.lifecycle.phase === "offline") {
 			return;
 		}
 
