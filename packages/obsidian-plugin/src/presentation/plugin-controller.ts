@@ -16,6 +16,7 @@ import { IndexedDbStore } from "../infra/storage/indexed-db-store";
 import { confirmInitial } from "./confirm-initial";
 import { loginInBrowser } from "./login-modal";
 import { statusText } from "./status";
+import type { StatusBarPhase } from "./status-bar";
 
 export class PluginController {
 	engine?: SyncEngine;
@@ -30,7 +31,7 @@ export class PluginController {
 		private readonly app: App,
 		readonly config: Settings,
 		private readonly save: (settings: Settings) => Promise<void>,
-		private readonly displayStatus: (message: string) => void,
+		private readonly displayStatus: (phase: StatusBarPhase, detail: string) => void,
 	) {
 		this.vault = new ObsidianVault(app.vault, app.fileManager);
 	}
@@ -79,7 +80,10 @@ export class PluginController {
 	async logout() {
 		this.engine?.pause();
 		await this.authentication().logout();
-		this.displayStatus(t(($) => $.ui.loginRequired));
+		this.displayStatus(
+			"disconnected",
+			t(($) => $.ui.loginRequired),
+		);
 	}
 
 	async changeServer(value: string) {
@@ -195,7 +199,7 @@ export class PluginController {
 			),
 			onStatus: (status) => {
 				this.status = status;
-				this.displayStatus(statusText(status));
+				this.displayStatus(status.phase, statusText(status));
 			},
 			onConflict: (file, message) => {
 				void new Notice(`${message}\n${file.path}`, 10000);
@@ -228,7 +232,7 @@ export class PluginController {
 		}
 
 		void new Notice(`CF Sync: ${message}`, 10000);
-		this.displayStatus(message);
+		this.displayStatus("error", message);
 	}
 
 	dispose() {
