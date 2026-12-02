@@ -40,18 +40,21 @@ function setup() {
 	const snapshot = vi.spyOn(server.api, "snapshot").mockImplementation(readSnapshot);
 	const store = new IndexedDbStore(crypto.randomUUID());
 	const statuses: SyncStatus["phase"][] = [];
+	const onStatus = vi.fn((status: SyncStatus) => {
+		statuses.push(status.phase);
+	});
 	const engine = new SyncEngine({
 		deviceId: crypto.randomUUID(),
 		deviceName: "Test device",
 		vault,
 		api: server.api,
 		store,
-		onStatus: (status) => statuses.push(status.phase),
+		onStatus,
 		onConflict() {},
 		confirmInitial: async () => true,
 	});
 	engines.push(engine);
-	return { engine, server, vault, sockets, connect, snapshot, store, statuses };
+	return { engine, server, vault, sockets, connect, snapshot, store, statuses, onStatus };
 }
 
 // The serial queue is also used by editor loading, so awaiting it observes queued work
@@ -189,16 +192,33 @@ it("retries a pending operation when its previous connection fails after resume"
 	expect(operate.mock.calls[1]?.[0].opId).toBe(operate.mock.calls[0]?.[0].opId);
 });
 
-it("retains the error status while capturing edits after a permanent failure", async () => {
-	const { engine, sockets, statuses, vault, store } = setup();
+it.each([
+	["paused", undefined],
+	["offline", new ConnectionError("connection lost")],
+	["error", new Error("revoked")],
+] as const)("updates the pending count while retaining the %s status", async (phase, error) => {
+	const { engine, sockets, vault, onStatus } = setup();
+	await vault.write("note.md", new TextEncoder().encode("text"));
 	await engine.start();
-	sockets[0]!.disconnect(new Error("revoked"));
-	await vault.write("offline.md", new TextEncoder().encode("edited"));
-	await engine.capture("offline.md");
+	if (error) {
+		sockets[0]!.disconnect(error);
+	} else {
+		engine.pause();
+	}
+	const expected = error ? { phase, error: error.message } : { phase };
 
-	expect((await store.load())!.pending).toHaveLength(1);
-	expect(statuses.at(-1)).toBe("error");
-	expect(vi.getTimerCount()).toBe(0);
+	const doc = (await engine.ensureDoc("note.md", () => true))!;
+	doc.getText("content").insert(4, "!");
+	await settled(engine);
+	expect(onStatus).toHaveBeenLastCalledWith(expect.objectContaining({ ...expected, pending: 1 }));
+
+	await vault.rename("note.md", "new.md");
+	await engine.captureRename("note.md", "new.md");
+	expect(onStatus).toHaveBeenLastCalledWith(expect.objectContaining({ ...expected, pending: 2 }));
+
+	await vault.remove("new.md");
+	await engine.captureDelete("new.md");
+	expect(onStatus).toHaveBeenLastCalledWith(expect.objectContaining({ ...expected, pending: 3 }));
 });
 
 it("stops retrying when authentication is rejected", async () => {

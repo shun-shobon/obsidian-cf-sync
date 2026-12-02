@@ -15,12 +15,14 @@ import type { SendPending } from "./send-pending";
 import type { SyncOptions } from "./sync-options";
 import { SyncSession } from "./sync-session";
 
-type Lifecycle = "preparing" | "ready" | "paused" | "stopped" | "disposed";
+type Lifecycle =
+	| { phase: "preparing" | "ready" | "paused" | "disposed" }
+	| { phase: "offline" | "error"; error: unknown };
 
 export class SyncEngine {
 	private readonly session: SyncSession;
 	private readonly sendPending: SendPending;
-	private lifecycle: Lifecycle = "preparing";
+	private lifecycle: Lifecycle = { phase: "preparing" };
 	private readonly connection: SyncConnection;
 	private readonly presence: Presence;
 	private readonly scheduler = new SyncScheduler(() => this.runScheduled());
@@ -78,7 +80,8 @@ export class SyncEngine {
 	}
 
 	private get active(): boolean {
-		return this.lifecycle === "preparing" || this.lifecycle === "ready";
+		const { phase } = this.lifecycle;
+		return phase === "preparing" || phase === "ready" || phase === "offline";
 	}
 
 	async start(): Promise<void> {
@@ -88,7 +91,7 @@ export class SyncEngine {
 			}
 			await this.state.load();
 			await this.session.recoverLocalChanges();
-			if (this.lifecycle === "paused") {
+			if (this.lifecycle.phase === "paused") {
 				this.state.emit("paused");
 			}
 		});
@@ -96,25 +99,25 @@ export class SyncEngine {
 	}
 
 	pause(): void {
-		if (this.lifecycle !== "disposed") {
-			this.disconnect("paused");
+		if (this.lifecycle.phase !== "disposed") {
+			this.disconnect({ phase: "paused" });
 			this.state.emit("paused");
 		}
 	}
 
 	async resume(): Promise<void> {
-		if (this.lifecycle === "paused") {
-			this.lifecycle = "preparing";
+		if (this.lifecycle.phase === "paused") {
+			this.lifecycle = { phase: "preparing" };
 		}
 		await this.refresh();
 	}
 
 	async refresh(): Promise<void> {
-		if (this.lifecycle === "paused" || this.lifecycle === "disposed") {
+		if (this.lifecycle.phase === "paused" || this.lifecycle.phase === "disposed") {
 			return;
 		}
 
-		this.disconnect("preparing");
+		this.disconnect({ phase: "preparing" });
 		const { signal } = this.connection;
 		await this.session.enqueue(async () => {
 			if (!signal.aborted) {
@@ -125,7 +128,7 @@ export class SyncEngine {
 	}
 
 	async dispose(): Promise<void> {
-		this.disconnect("disposed");
+		this.disconnect({ phase: "disposed" });
 		this.state.emit("paused");
 		await this.running?.task;
 		await Promise.all(this.incomingTasks);
@@ -243,6 +246,9 @@ export class SyncEngine {
 
 	private async synchronize(signal: AbortSignal): Promise<void> {
 		await this.session.enqueue(() => {
+			if (this.lifecycle.phase === "offline") {
+				this.lifecycle = { phase: "preparing" };
+			}
 			this.state.emit("syncing");
 			return this.session.recovery.run();
 		}, signal);
@@ -263,7 +269,7 @@ export class SyncEngine {
 		await this.session.enqueue(() => {
 			this.forgetExcludedDocs();
 			signal.throwIfAborted();
-			this.lifecycle = "ready";
+			this.lifecycle = { phase: "ready" };
 		}, signal);
 		await this.sendPending.run(signal);
 		signal.throwIfAborted();
@@ -278,7 +284,7 @@ export class SyncEngine {
 	}
 
 	private runScheduled(): void {
-		if (this.lifecycle === "ready") {
+		if (this.lifecycle.phase === "ready") {
 			void this.connectionTask(async (signal) => {
 				await this.sendPending.run(signal);
 				await this.session.enqueue(() => this.state.emitProgress(), signal);
@@ -327,13 +333,13 @@ export class SyncEngine {
 		}
 
 		if (!(error instanceof ConnectionError)) {
-			this.disconnect("stopped");
+			this.disconnect({ phase: "error", error });
 			this.state.emit("error", error);
 
 			return;
 		}
 
-		this.disconnect("preparing");
+		this.disconnect({ phase: "offline", error });
 		this.state.emit("offline", error);
 		this.scheduler.retry();
 	}
@@ -351,7 +357,7 @@ export class SyncEngine {
 		this.schedule(delay);
 	}
 
-	private disconnect(next: Exclude<Lifecycle, "ready">): void {
+	private disconnect(next: Lifecycle): void {
 		this.lifecycle = next;
 		this.scheduler.cancel();
 		this.presence.disconnect();
@@ -381,17 +387,31 @@ export class SyncEngine {
 	}
 
 	private queued(): void {
-		if (this.lifecycle === "paused") {
-			this.state.emit("paused");
-		} else if (this.active) {
-			this.state.emit("syncing");
+		const { lifecycle } = this;
+		switch (lifecycle.phase) {
+			case "offline":
+			case "error":
+				this.state.emit(lifecycle.phase, lifecycle.error);
+				break;
+			case "paused":
+				this.state.emit("paused");
+				break;
+			case "preparing":
+			case "ready":
+				this.state.emit("syncing");
+				break;
+			case "disposed":
+				break;
 		}
 	}
 
 	private editorChanged(file: LocalFile, doc: Y.Doc): void {
 		void this.session
 			.enqueue(async () => {
-				if (this.lifecycle === "disposed" || isExcluded(file.path, this.state.data.exclusions)) {
+				if (
+					this.lifecycle.phase === "disposed" ||
+					isExcluded(file.path, this.state.data.exclusions)
+				) {
 					return;
 				}
 				// The document was replaced or deleted while this edit waited; the editor's save captures the text instead.

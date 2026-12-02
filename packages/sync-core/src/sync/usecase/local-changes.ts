@@ -71,6 +71,7 @@ export class LocalChanges {
 			path,
 		});
 		await this.state.persist();
+		this.onQueued();
 	}
 
 	async delete(path: string, known?: LocalFile): Promise<void> {
@@ -93,6 +94,7 @@ export class LocalChanges {
 			baseRevision: file.revision,
 		});
 		await this.state.persist();
+		this.onQueued();
 	}
 
 	async capture(path: string): Promise<void> {
