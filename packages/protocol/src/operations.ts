@@ -3,7 +3,7 @@ import * as v from "valibot";
 import { contentSchema } from "./content";
 import { fileRecordSchema } from "./files";
 import { idSchema } from "./identity";
-import { integerSchema, nonNegativeIntegerSchema } from "./numbers";
+import { nonNegativeIntegerSchema } from "./numbers";
 import { pathSchema } from "./paths";
 
 const identityFields = {
@@ -50,9 +50,9 @@ export type Operation = v.InferOutput<typeof operationSchema>;
 
 export const operationResultSchema = v.object({
 	opId: idSchema,
-	revision: integerSchema,
-	previousRevision: v.nullable(integerSchema),
-	previousPathRevision: v.nullable(integerSchema),
+	revision: nonNegativeIntegerSchema,
+	previousRevision: v.nullable(nonNegativeIntegerSchema),
+	previousPathRevision: v.nullable(nonNegativeIntegerSchema),
 	file: v.nullable(fileRecordSchema),
 	conflict: v.boolean(),
 	conflictReason: v.optional(v.picklist(["move-rejected", "edit-preserved", "content-preserved"])),

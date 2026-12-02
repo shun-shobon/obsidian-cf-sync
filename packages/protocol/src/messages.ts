@@ -2,12 +2,12 @@ import * as v from "valibot";
 
 import { fileRecordSchema } from "./files";
 import { idSchema } from "./identity";
-import { integerSchema } from "./numbers";
+import { nonNegativeIntegerSchema } from "./numbers";
 import { operationSchema, operationResultSchema } from "./operations";
 
 const changedMessageSchema = v.object({
 	type: v.literal("changed"),
-	revision: integerSchema,
+	revision: nonNegativeIntegerSchema,
 	fileId: idSchema,
 });
 
@@ -16,23 +16,23 @@ const textMessageSchema = v.object({
 	fileId: idSchema,
 	file: fileRecordSchema,
 	update: v.string(),
-	revision: integerSchema,
+	revision: nonNegativeIntegerSchema,
 	deviceId: idSchema,
 });
 
 const r2MessageSchema = v.object({
 	type: v.literal("r2"),
-	revision: integerSchema,
+	revision: nonNegativeIntegerSchema,
 });
 
 const settingsMessageSchema = v.object({
 	type: v.literal("settings"),
-	revision: integerSchema,
+	revision: nonNegativeIntegerSchema,
 });
 
 const presenceFields = {
 	fileId: v.nullable(idSchema),
-	clientId: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
+	clientId: nonNegativeIntegerSchema,
 	name: v.string(),
 	cursor: v.nullable(
 		v.object({
