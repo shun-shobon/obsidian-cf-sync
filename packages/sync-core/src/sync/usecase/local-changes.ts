@@ -61,6 +61,14 @@ export class LocalChanges {
 			return;
 		}
 
+		// The server never changes a file's kind, so a rename across kinds continues as a new file.
+		if (fileKind(path) !== file.kind) {
+			await this.delete(oldPath, file);
+			await this.capture(path);
+
+			return;
+		}
+
 		v.parse(pathSchema, path);
 		file.path = path;
 		this.state.data.pending.push({
