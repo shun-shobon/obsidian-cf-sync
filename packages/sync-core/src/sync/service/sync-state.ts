@@ -99,8 +99,9 @@ export class SyncState {
 		this.onConflict(file, message);
 	}
 
-	/** A deleted file never returns under the same ID, so its report no longer needs suppressing. */
-	forgetConflict(fileId: string): void {
+	/** A deleted file never returns under the same ID, so its conflict report no longer needs suppressing either. */
+	forgetFile(fileId: string): void {
+		this.data.files = this.data.files.filter((file) => file.id !== fileId);
 		this.data.conflictIds = this.data.conflictIds.filter((id) => id !== fileId);
 	}
 }

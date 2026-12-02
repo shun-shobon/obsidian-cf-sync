@@ -1,7 +1,6 @@
 import { digest, isExcluded } from "@cf-sync/protocol";
 import type { FileRecord, Snapshot } from "@cf-sync/protocol";
 
-import { documentKey } from "../domain/storage-keys";
 import type { LocalFile } from "../domain/sync-state";
 import type { VaultPort } from "../ports/vault-port";
 import type { Documents } from "../service/documents";
@@ -218,10 +217,8 @@ export class ReconcileVault {
 			await this.vault.remove(local.path);
 		}
 
-		this.state.data.files = this.state.data.files.filter((file) => file.id !== local.id);
-		this.state.forgetConflict(local.id);
-		this.documents.remove(local.id);
-		await this.state.store.delete(documentKey(local.id));
+		this.state.forgetFile(local.id);
+		await this.documents.discard(local.id);
 	}
 
 	private async hasDiskChange(local: LocalFile): Promise<boolean> {

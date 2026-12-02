@@ -178,3 +178,38 @@ describe("a file put back after its deletion was sent", () => {
 		expect(store.state!.attempted).toHaveLength(0);
 	});
 });
+
+describe("a file put back after its deletion was acknowledged", () => {
+	it("keeps the note as a new file when the deletion is not reconciled yet", async () => {
+		const { server, api, vault, store, engine } = await started();
+		const readSnapshot = api.snapshot.bind(api);
+		let reconcile = () => {};
+		const reconciling = new Promise<void>((resolve) => {
+			reconcile = resolve;
+		});
+		vi.spyOn(api, "snapshot").mockImplementation(async () => {
+			await reconciling;
+
+			return await readSnapshot();
+		});
+
+		await vault.remove("note.md");
+		await engine.captureDelete("note.md");
+		await vi.waitFor(() => {
+			expect(server.docs.size).toBe(0);
+			expect(store.state!.pending).toHaveLength(0);
+		});
+		await vault.write("note.md", encode("base"));
+		await engine.capture("note.md");
+		reconcile();
+		await vi.waitFor(async () => {
+			await engine.syncNow();
+			expect(store.state!.pending).toHaveLength(0);
+		});
+
+		expect(vault.text("note.md")).toBe("base");
+		const [restored] = [...server.docs.values()];
+		expect(restored!.file.path).toBe("note.md");
+		expect(restored!.doc.getText("content").toString()).toBe("base");
+	});
+});

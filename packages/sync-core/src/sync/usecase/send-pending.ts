@@ -162,18 +162,41 @@ export class SendPending {
 		state.attempted = state.attempted.filter((id) => id !== operation.opId);
 
 		const file = result.file;
-		let savedData: StoredData | undefined;
-
 		if (file && result.conflict) {
 			this.state.reportConflict(file, conflictMessage(result));
 		}
 
 		// A deletion conflict returns a separate preserved file, not a new identity for the deleted file.
-		if (file && local && operation.type !== "delete") {
+		if (operation.type === "delete") {
+			await this.forgetDeleted(operation.fileId);
+
+			return;
+		}
+
+		let savedData: StoredData | undefined;
+		if (file && local) {
 			savedData = await this.updateBaseline(local, operation, result, file);
 		}
 
 		await this.state.persist(savedData);
+	}
+
+	/**
+	 * The record goes with the acknowledgment. Left for the next reconciliation, it would take a file
+	 * created at its path in the meantime for the deleted one and remove it.
+	 */
+	private async forgetDeleted(fileId: string): Promise<void> {
+		// Operations queued behind the deletion still refer to the record.
+		const queued = this.state.data.pending.some((entry) => entry.fileId === fileId);
+		if (queued) {
+			await this.state.persist();
+
+			return;
+		}
+
+		this.state.forgetFile(fileId);
+		await this.state.persist();
+		await this.documents.discard(fileId);
 	}
 
 	private async updateBaseline(

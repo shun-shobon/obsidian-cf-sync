@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 import type { OperationResult } from "@cf-sync/protocol";
 import type { ApiPort } from "@cf-sync/sync-core/sync/ports/api-port";
-import type { Documents } from "@cf-sync/sync-core/sync/service/documents";
+import { Documents } from "@cf-sync/sync-core/sync/service/documents";
 import { SyncState } from "@cf-sync/sync-core/sync/service/sync-state";
 import { SendPending } from "@cf-sync/sync-core/sync/usecase/send-pending";
 import { afterEach, expect, it, vi } from "vitest";
@@ -87,15 +87,19 @@ it.each(cases)(
 				await new SendPending(
 					state,
 					api,
-					{} as Documents,
+					new Documents(
+						store,
+						() => {},
+						() => {},
+					),
 					(work) => work(),
 					(pendingOperation) => api.operate(pendingOperation),
 					() => {},
 				).run();
 				expect(onConflict).toHaveBeenCalledWith(result.file, expected);
 				expect((await store.load())?.pending).toEqual([]);
-				expect(state.data.files[0]?.id).toBe(operation.fileId);
-				expect(state.data.files[0]?.path).toBe("note.md");
+				// The preserved copy arrives as its own file; the deleted file does not continue under its ID.
+				expect(state.data.files).toEqual([]);
 			} finally {
 				store.close();
 			}

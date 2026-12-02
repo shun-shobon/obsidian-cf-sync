@@ -115,6 +115,12 @@ export class Documents {
 		this.docs.delete(id);
 	}
 
+	/** Drops the stored state as well, for a file that no longer exists. */
+	async discard(id: string): Promise<void> {
+		this.remove(id);
+		await this.store.delete(documentKey(id));
+	}
+
 	async remap(oldId: string, file: LocalFile): Promise<StoredData | undefined> {
 		const doc = this.docs.get(oldId);
 		if (doc) {
