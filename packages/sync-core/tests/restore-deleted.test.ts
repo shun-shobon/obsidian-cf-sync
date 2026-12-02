@@ -213,3 +213,30 @@ describe("a file put back after its deletion was acknowledged", () => {
 		expect(restored!.doc.getText("content").toString()).toBe("base");
 	});
 });
+
+describe("another file renamed onto the path of a deleted file", () => {
+	it("is not mistaken for the deleted file coming back", async () => {
+		const { server, vault, engine, remote } = await started();
+		await vault.write("other.md", encode("other"));
+		await engine.capture("other.md");
+		await engine.syncNow();
+		const other = [...server.docs.values()].find(({ file }) => file.path === "other.md")!;
+
+		engine.pause();
+		await vault.remove("note.md");
+		await engine.captureDelete("note.md");
+		await vault.rename("other.md", "note.md");
+		await engine.captureRename("other.md", "note.md");
+		await vault.write("note.md", encode("other edited"));
+		await engine.capture("note.md");
+		await engine.resume();
+		await engine.syncNow();
+
+		expect([...vault.files.keys()]).toEqual(["note.md"]);
+		expect(vault.text("note.md")).toBe("other edited");
+		expect([...server.docs.keys()]).toEqual([other.file.id]);
+		expect(other.file.path).toBe("note.md");
+		expect(other.doc.getText("content").toString()).toBe("other edited");
+		expect(server.docs.has(remote.file.id)).toBe(false);
+	});
+});

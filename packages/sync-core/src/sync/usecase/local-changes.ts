@@ -41,7 +41,7 @@ export class LocalChanges {
 
 	async scan(): Promise<void> {
 		const paths = await this.vault.list();
-		const byPath = new Map(this.state.data.files.map((file) => [file.path, file]));
+		const byPath = this.filesByPath();
 		for (const path of paths) {
 			await this.captureFile(path, byPath.get(path));
 		}
@@ -59,7 +59,7 @@ export class LocalChanges {
 	}
 
 	async rename(oldPath: string, path: string): Promise<void> {
-		const file = this.state.data.files.find((candidate) => candidate.path === oldPath);
+		const file = this.filesByPath().get(oldPath);
 		// The server refuses every change to a file under an exclusion, so a file leaving one starts as a new file.
 		if (!file || isExcluded(oldPath, this.state.data.exclusions)) {
 			await this.capture(path);
@@ -94,7 +94,7 @@ export class LocalChanges {
 	}
 
 	async delete(path: string, known?: LocalFile): Promise<void> {
-		const file = known ?? this.state.data.files.find((candidate) => candidate.path === path);
+		const file = known ?? this.filesByPath().get(path);
 		if (!file || isExcluded(path, this.state.data.exclusions)) {
 			return;
 		}
@@ -117,8 +117,26 @@ export class LocalChanges {
 	}
 
 	async capture(path: string): Promise<void> {
-		const known = this.state.data.files.find((file) => file.path === path);
-		await this.captureFile(path, known);
+		await this.captureFile(path, this.filesByPath().get(path));
+	}
+
+	/**
+	 * The file that owns each path. A file waiting for its deletion yields its path to a file that has taken it
+	 * since, which must not be mistaken for the deleted file coming back.
+	 */
+	private filesByPath(): Map<string, LocalFile> {
+		const deletions = this.state.data.pending.filter((operation) => operation.type === "delete");
+		const deleting = new Set(deletions.map((operation) => operation.fileId));
+		const owners = new Map<string, LocalFile>();
+
+		for (const file of this.state.data.files) {
+			const owner = owners.get(file.path);
+			if (!owner || deleting.has(owner.id)) {
+				owners.set(file.path, file);
+			}
+		}
+
+		return owners;
 	}
 
 	async editorChanged(file: LocalFile, doc: Y.Doc): Promise<void> {
