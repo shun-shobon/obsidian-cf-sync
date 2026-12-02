@@ -1,5 +1,3 @@
-import { isExcluded } from "@cf-sync/protocol";
-
 import { FLUSH_INTERVAL_MS } from "../domain/vault-state";
 import type { StoredFile, VaultMeta } from "../domain/vault-state";
 import type { R2VaultArchive } from "../infra/r2-vault-archive";
@@ -9,7 +7,7 @@ import type { VaultSockets } from "../infra/vault-sockets";
 
 interface FlushSnapshot {
 	meta: VaultMeta;
-	files: StoredFile[];
+	deletes: string[];
 	paths: string[];
 	writes: StoredFile[];
 }
@@ -51,25 +49,31 @@ export class FlushVault {
 
 		const meta = await this.repository.meta();
 		const files = await this.repository.files();
+		const byPath = new Map(files.map((stored) => [stored.file.path, stored]));
+		const deletes: string[] = [];
 		const paths = await this.repository.dirtyPaths();
 		const writes: StoredFile[] = [];
 
 		for (const path of paths) {
-			const stored = files.find((item) => item.file.path === path);
+			const stored = byPath.get(path);
 
-			if (stored && !isExcluded(path, meta.exclusions)) {
+			if (stored) {
 				writes.push(stored);
+			} else {
+				deletes.push(path);
 			}
 		}
 
-		return { meta, files, paths, writes };
+		return { meta, deletes, paths, writes };
 	}
 
 	private async flush(snapshot: FlushSnapshot): Promise<void> {
 		const written = await this.writeFiles(snapshot.meta, snapshot.writes);
 
 		if (written) {
-			await this.deleteFiles(snapshot.meta, snapshot.files, snapshot.paths);
+			for (const path of snapshot.deletes) {
+				await this.archive.delete(snapshot.meta.vaultId, path);
+			}
 		}
 
 		await this.serial(() => this.finish(snapshot, written));
@@ -132,16 +136,5 @@ export class FlushVault {
 
 		const nextExpiry = await this.archive.collectUnreferenced(meta.vaultId, referenced);
 		await this.maintenance.complete("blobs", nextExpiry);
-	}
-
-	private async deleteFiles(meta: VaultMeta, files: StoredFile[], paths: string[]): Promise<void> {
-		for (const path of paths) {
-			const exists = files.some((item) => item.file.path === path);
-			const excluded = isExcluded(path, meta.exclusions);
-
-			if (!exists && !excluded) {
-				await this.archive.delete(meta.vaultId, path);
-			}
-		}
 	}
 }

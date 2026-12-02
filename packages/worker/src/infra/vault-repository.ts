@@ -120,6 +120,7 @@ export class VaultRepository {
 	}
 
 	async setExclusions(meta: VaultMeta, exclusions: string[]): Promise<void> {
+		const previous = meta.exclusions;
 		meta.exclusions = [...new Set(exclusions)];
 		meta.revision++;
 
@@ -128,7 +129,7 @@ export class VaultRepository {
 			await this.maintenance.request("flush", tx);
 
 			for (const item of await this.files(tx)) {
-				if (!isExcluded(item.file.path, exclusions)) {
+				if (isExcluded(item.file.path, previous) && !isExcluded(item.file.path, exclusions)) {
 					await tx.put(`dirty:${item.file.path}`, meta.revision);
 				}
 			}

@@ -297,6 +297,38 @@ describe("Vault durable synchronization", () => {
 		expect([...s.objects.values()]).toEqual(["keep"]);
 	});
 
+	it("flushes an accepted move even when its destination is excluded before the alarm", async () => {
+		const s = setup();
+		const op = create("old.md", "safe");
+		await s.operation(op);
+		await s.alarm();
+		await s.operation({
+			type: "move",
+			opId: crypto.randomUUID(),
+			fileId: op.fileId,
+			basePathRevision: 1,
+			path: "folder/new.md",
+		});
+		await s.exclusions(["folder"]);
+		await s.alarm();
+
+		expect(s.objects.get(`vaults/${s.vaultId}/files/folder/new.md`)).toBe("safe");
+		expect(s.objects.has(`vaults/${s.vaultId}/files/old.md`)).toBe(false);
+		expect((await s.snapshot()).r2Revision).toBe(3);
+	});
+
+	it("does not rewrite unaffected R2 objects after exclusion changes", async () => {
+		const s = setup();
+		await s.operation(create("unchanged.md", "safe"));
+		await s.alarm();
+		const put = vi.spyOn(s.env.BUCKET, "put");
+		await s.exclusions(["other"]);
+		await s.alarm();
+
+		expect(put).not.toHaveBeenCalled();
+		expect((await s.snapshot()).r2Revision).toBe(2);
+	});
+
 	it("does not remove the old R2 path until the new path is persisted", async () => {
 		const s = setup();
 		const op = create("old.md", "safe");
