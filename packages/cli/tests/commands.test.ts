@@ -147,6 +147,18 @@ it("--dry-run の綴りを誤ったら、通常の同期を始めずに誤った
 	expect(f.output).toEqual(["Unknown option: --dryrun. See --help."]);
 });
 
+it("ディレクトリを --directory で指定したら、現在のディレクトリを同期せずに誤ったオプションを知らせる", async () => {
+	const f = await fixture();
+	await f.initialize();
+	f.output.length = 0;
+	const run = vi.spyOn(SyncOnce.prototype, "run");
+
+	expect(await f.invoke(["sync", `--directory=${f.root}`])).toBe(1);
+
+	expect(run).not.toHaveBeenCalled();
+	expect(f.output).toEqual(["Unknown option: --directory. See --help."]);
+});
+
 it("認証情報の環境変数が欠けていたら、設定する変数名を知らせる", async () => {
 	const f = await fixture();
 	const env = { ...f.env, CF_ACCESS_CLIENT_ID: "" };

@@ -14,6 +14,7 @@ export function defineAction<const T extends ArgsDef>(context: CliContext, comma
 		...command,
 		async run(commandContext) {
 			try {
+				rejectPositionalsAsOptions(command.args, commandContext.rawArgs);
 				rejectUnknownOptions(command.args, commandContext.args);
 				await command.run(commandContext);
 			} catch (error) {
@@ -23,6 +24,19 @@ export function defineAction<const T extends ArgsDef>(context: CliContext, comma
 			}
 		},
 	});
+}
+
+// citty accepts --directory=other without using it: the positional argument still gets its default,
+// so the command would run in the current directory.
+function rejectPositionalsAsOptions(definitions: ArgsDef, rawArgs: string[]) {
+	for (const [name, definition] of Object.entries(definitions)) {
+		const option = flag(name);
+		const isWritten = rawArgs.some((arg) => arg === option || arg.startsWith(`${option}=`));
+
+		if (definition.type === "positional" && isWritten) {
+			throw new Error(`Unknown option: ${option}. See --help.`);
+		}
+	}
 }
 
 // citty ignores options it does not know, so a mistyped --dry-run would start a real synchronization.
