@@ -36,8 +36,15 @@ export class OAuthClient {
 	) {}
 
 	async begin(): Promise<string> {
-		this.generation++;
+		const generation = ++this.generation;
 		const registration = await this.registrationForLogin();
+
+		// Another login started while the client was being registered. Storing this one now
+		// would reject the callback of the newer login.
+		if (generation !== this.generation) {
+			throw new Error(t(($) => $.errors.loginChanged));
+		}
+
 		this.state.registration = registration;
 		this.state.pending = {
 			state: generateRandomState(),

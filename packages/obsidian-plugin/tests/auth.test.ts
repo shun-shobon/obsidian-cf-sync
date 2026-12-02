@@ -1,6 +1,6 @@
 import { calculatePKCECodeChallenge } from "oauth4webapi";
 import * as v from "valibot";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { authStateSchema, metadataSchema } from "../src/domain/auth-state";
 import type { AuthState } from "../src/domain/auth-state";
@@ -62,6 +62,7 @@ function setup() {
 	return {
 		state,
 		requests,
+		transport,
 		client: new OAuthClient("https://sync.example.com", state, transport, async () => {
 			saves++;
 		}),
@@ -272,6 +273,40 @@ describe("Managed OAuth", () => {
 
 		await expect(finish).rejects.toThrow("変更");
 		expect(state.tokens).toBeUndefined();
+	});
+
+	it("ログインの準備中にやり直したら、遅れて終わった最初の準備で新しいログインを無効にしない", async () => {
+		const { state, transport } = setup();
+		let registrations = 0;
+		let finishAbandonedRegistration!: () => void;
+		const abandonedRegistration = new Promise<void>((resolve) => {
+			finishAbandonedRegistration = resolve;
+		});
+		const client = new OAuthClient(
+			"https://sync.example.com",
+			state,
+			async (request) => {
+				const isRegistration = request.url === metadata.registration_endpoint;
+				if (!isRegistration || registrations++ > 0) {
+					return await transport(request);
+				}
+
+				await abandonedRegistration;
+
+				return httpResponse(200, JSON.stringify({ client_id: "abandoned" }));
+			},
+			async () => {},
+		);
+
+		const abandoned = client.begin();
+		await vi.waitFor(() => expect(registrations).toBe(1));
+		const url = new URL(await client.begin());
+		finishAbandonedRegistration();
+
+		await expect(abandoned).rejects.toThrow("変更");
+		expect(state.registration?.clientId).toBe("client");
+		await client.finish({ state: url.searchParams.get("state")!, code: "code" });
+		expect(await client.token()).toBe("oauth:secret");
 	});
 });
 
