@@ -21,7 +21,7 @@ export class SyncSettingsTab extends PluginSettingTab {
 	}
 
 	override hide() {
-		this.clearRemoteValues();
+		this.discardRemoteValues();
 		super.hide();
 	}
 
@@ -87,11 +87,12 @@ export class SyncSettingsTab extends PluginSettingTab {
 	}
 
 	private refresh() {
-		this.clearRemoteValues();
+		this.discardRemoteValues();
 		this.update();
 	}
 
-	private clearRemoteValues() {
+	private discardRemoteValues() {
+		// Replaced rather than emptied: a request still in flight would fill the old values back in.
 		this.remote = remoteValues(this.controller);
 	}
 

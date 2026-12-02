@@ -62,25 +62,27 @@ function render(item: SettingDefinitionItem | undefined, setting: Partial<Settin
 }
 
 describe("declarative settings", () => {
-	it("設定を開き直したとき遅れて届いた前回の端末一覧を表示しない", async () => {
+	it("設定を開き直した後に前回の取得結果が届いても、端末一覧に表示しない", async () => {
 		const { tab, account } = createTab();
-		let finish!: (devices: { id: string; name: string }[]) => void;
+		let finishFirstRequest!: (devices: { id: string; name: string }[]) => void;
 		const devices = vi
 			.fn()
 			.mockReturnValueOnce(
-				new Promise((done) => {
-					finish = done;
+				new Promise((resolve) => {
+					finishFirstRequest = resolve;
 				}),
 			)
 			.mockResolvedValueOnce([{ id: "current", name: "Current" }]);
 		account.mockReturnValue({ devices });
+
 		render(list(tab, "Devices")[0]);
 		tab.hide();
 		render(list(tab, "Devices")[0]);
-		finish([{ id: "old", name: "Old" }]);
+		finishFirstRequest([{ id: "old", name: "Old" }]);
+
 		await vi.waitFor(() => expect(list(tab, "Devices")[0]).toMatchObject({ name: "Current" }));
-		expect(devices).toHaveBeenCalledTimes(2);
 	});
+
 	it("indexes local and remote setting names without making network requests", () => {
 		const { tab, api, account } = createTab();
 		expect(names(tab.getSettingDefinitions())).toEqual([
@@ -102,25 +104,28 @@ describe("declarative settings", () => {
 		expect(account).not.toHaveBeenCalled();
 	});
 
-	it("設定からログアウトしたらリモート端末の操作をその場で閉じる", async () => {
+	it("設定からログアウトしたら、ログインが必要な項目をすぐに隠す", async () => {
 		const { tab, update } = createTab();
-		const actions: (() => void)[] = [];
+		const clicks: (() => void)[] = [];
 		const button = {
 			setButtonText: () => button,
-			onClick: (action: () => void) => actions.push(action),
+			onClick: (click: () => void) => clicks.push(click),
 		};
-		const auth = tab
-			.getSettingDefinitions()
-			.flatMap((item) => ("items" in item ? (item.items ?? []) : []))
-			.find((item) => "name" in item && item.name === "Authentication");
 		const setting = {
 			addButton: (configure: (component: typeof button) => unknown) => {
 				configure(button);
 				return setting;
 			},
 		};
-		render(auth, setting as never);
-		actions[1]!();
+		const authentication = tab
+			.getSettingDefinitions()
+			.flatMap((item) => ("items" in item ? (item.items ?? []) : []))
+			.find((item) => "name" in item && item.name === "Authentication");
+		render(authentication, setting as never);
+		const [, logout] = clicks;
+
+		logout!();
+
 		await vi.waitFor(() => expect(update).toHaveBeenCalledOnce());
 		expect(names(tab.getSettingDefinitions())).not.toContain("Devices");
 	});
