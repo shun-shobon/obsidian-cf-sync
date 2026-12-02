@@ -135,6 +135,14 @@ it("returns exit 2 and JSON conflict details from the sync result", async () => 
 	expect(JSON.parse(f.output.pop()!)).toHaveProperty("conflicts", [conflict]);
 });
 
+it("dry-run のオプションを誤入力しても通常同期を開始しない", async () => {
+	const f = await fixture();
+	await f.initialize();
+	const run = vi.spyOn(SyncOnce.prototype, "run");
+	expect(await f.invoke(["sync", f.root, "--dryrun"])).toBe(1);
+	expect(run).not.toHaveBeenCalled();
+});
+
 it("uses Citty help and error handling from the bundled entry point", async () => {
 	const f = await fixture();
 	const executable = join(f.directory, "bundle", "cli.mjs");
@@ -209,6 +217,8 @@ it("lets Citty reject missing required arguments and unknown subcommands", async
 	const f = await fixture();
 
 	const cases: [string[], string][] = [
+		[["--dry-run", "sync", f.root], "Place options after the command"],
+		[["vault", "--json", "list"], "Place options after the command"],
 		[["init", "--server", origin], "Missing required argument: --vault"],
 		[["vault", "unknown"], "Unknown command unknown"],
 		[["vault"], "No command specified."],
