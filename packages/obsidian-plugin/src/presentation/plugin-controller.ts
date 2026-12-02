@@ -161,25 +161,30 @@ export class PluginController {
 	}
 
 	private async startEngine() {
-		if (this.stopped) {
-			return;
-		}
-
 		const hasConnection = Boolean(this.config.server && this.config.vaultId);
 
 		if (!hasConnection) {
 			return;
 		}
 
-		await this.engine?.dispose();
-		this.engine = this.createEngine();
+		const previous = this.engine;
+		this.engine = undefined;
+		await previous?.dispose();
+		if (this.stopped) {
+			return;
+		}
+
+		const engine = this.createEngine();
+		this.engine = engine;
 
 		if (this.config.paused) {
 			this.engine.pause();
 		}
 
 		await this.engine.start();
-		this.app.workspace.updateOptions();
+		if (this.engine === engine) {
+			this.app.workspace.updateOptions();
+		}
 	}
 
 	private createEngine(): SyncEngine {
@@ -232,5 +237,6 @@ export class PluginController {
 	dispose() {
 		this.stopped = true;
 		void this.engine?.dispose();
+		this.engine = undefined;
 	}
 }
