@@ -582,6 +582,15 @@ describe("realtime synchronization", () => {
 		const ws = socket(s.deviceId);
 		s.sockets.push(ws as unknown as WebSocket);
 
+		const unchanged = await s.operation({
+			type: "move",
+			opId: crypto.randomUUID(),
+			fileId: op.fileId,
+			basePathRevision: 1,
+			path: "a.md",
+		});
+		expect(unchanged).toMatchObject({ revision: 1, conflict: false, file: { pathRevision: 1 } });
+
 		const rejected = await s.operation({
 			type: "move",
 			opId: crypto.randomUUID(),
