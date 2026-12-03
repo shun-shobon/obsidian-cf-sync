@@ -454,12 +454,13 @@ describe("client engine against the real DO", () => {
 		}
 	}, 30_000);
 
-	it("keeps a note put back after its deletion reached the server as a recovery copy", async () => {
+	it("creates a note put back after its deletion reached the server as a new note", async () => {
 		const { mf } = await start();
 		const { engine, vault, api } = await createRuntimeClient(mf, { "note.md": "base" });
 
 		try {
 			await engine.start();
+			const deleted = (await api.snapshot()).files[0]!.id;
 			const operate = api.operate.bind(api);
 			const responseLost = new Promise<void>((resolve) => {
 				vi.spyOn(api, "operate").mockImplementationOnce(async (operation) => {
@@ -479,12 +480,45 @@ describe("client engine against the real DO", () => {
 
 			const { files } = await api.snapshot();
 			expect(files).toHaveLength(1);
-			expect(files[0]!.conflict).toBe(true);
+			expect(files[0]).toMatchObject({ path: "note.md", conflict: false });
+			expect(files[0]!.id).not.toBe(deleted);
 			expect(plain(await document(mf, files[0]!.id))).toBe("base");
-			expect([...vault.files.keys()]).toEqual([files[0]!.path]);
-			expect(vault.text(files[0]!.path)).toBe("base");
+			expect([...vault.files.keys()]).toEqual(["note.md"]);
 		} finally {
 			await engine.dispose();
+		}
+	}, 30_000);
+
+	it("keeps another device's edit as a recovery copy when the note is deleted and put back here", async () => {
+		const { mf } = await start();
+		const left = await createRuntimeClient(mf, { "note.md": "base" });
+		const right = await createRuntimeClient(mf, {});
+
+		try {
+			await left.engine.start();
+			await right.engine.start();
+			left.engine.pause();
+			await left.vault.remove("note.md");
+			await left.engine.captureDelete("note.md");
+			await left.vault.write("note.md", new TextEncoder().encode("base"));
+			await left.engine.capture("note.md");
+
+			await right.vault.write("note.md", new TextEncoder().encode("base edited"));
+			await right.engine.capture("note.md");
+			await right.engine.syncNow();
+			await left.engine.resume();
+			await left.engine.syncNow();
+
+			const { files } = await left.api.snapshot();
+			const created = files.find((file) => !file.conflict)!;
+			const recovered = files.find((file) => file.conflict)!;
+			expect(files).toHaveLength(2);
+			expect(created.path).toBe("note.md");
+			expect(left.text(created.path)).toBe("base");
+			expect(left.text(recovered.path)).toBe("base edited");
+		} finally {
+			await left.engine.dispose();
+			await right.engine.dispose();
 		}
 	}, 30_000);
 });

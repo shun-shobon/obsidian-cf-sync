@@ -2,8 +2,9 @@ import { isExcluded } from "@cf-sync/protocol";
 import type { FileRecord } from "@cf-sync/protocol";
 
 import { t } from "../../i18n";
-import type { LocalState, SyncStatus } from "../domain/sync-state";
+import type { LocalFile, LocalState, SyncStatus } from "../domain/sync-state";
 import type { StoredData, SyncStore } from "../ports/sync-store";
+import { isDeleting } from "./pending-operations";
 
 export class SyncState {
 	data: LocalState = {
@@ -38,6 +39,25 @@ export class SyncState {
 
 		this.data = upgradeLegacy(stored);
 		await this.persist();
+	}
+
+	/**
+	 * The files that exist locally. A file whose deletion waits in the queue has left its path: its record
+	 * stays only until the server accepts the deletion, and whatever appears at the path is another file.
+	 */
+	liveFiles(): LocalFile[] {
+		const deletions = this.data.pending.filter((operation) => operation.type === "delete");
+		const deleting = new Set(deletions.map((operation) => operation.fileId));
+
+		return this.data.files.filter((file) => !deleting.has(file.id));
+	}
+
+	fileAt(path: string): LocalFile | undefined {
+		return this.data.files.find((file) => file.path === path && this.isLive(file));
+	}
+
+	isLive(file: LocalFile): boolean {
+		return !isDeleting(this.data, file.id);
 	}
 
 	hasPending(): boolean {

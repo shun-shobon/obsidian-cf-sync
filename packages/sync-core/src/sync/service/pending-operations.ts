@@ -1,4 +1,4 @@
-import type { Content, FileRecord, Operation, OperationResult } from "@cf-sync/protocol";
+import type { BlobRef, Content, FileRecord, Operation, OperationResult } from "@cf-sync/protocol";
 import { fromUint8Array, toUint8Array } from "js-base64";
 import * as Y from "yjs";
 
@@ -42,21 +42,41 @@ export function appendContent(state: LocalState, operation: Operation): void {
 	state.pending.push(operation);
 }
 
-/**
- * Takes back a deletion that still waits in the queue. `sent` tells that the server may have applied it anyway,
- * which the caller makes up for by sending the file's content again.
- */
-export function withdrawDeletion(state: LocalState, fileId: string): { sent: boolean } | undefined {
-	const deletion = state.pending.find((op) => op.fileId === fileId && op.type === "delete");
-	if (!deletion) {
-		return undefined;
+export function isDeleting(state: LocalState, fileId: string): boolean {
+	return state.pending.some((op) => op.fileId === fileId && op.type === "delete");
+}
+
+/** True while the server cannot know the file: it has acknowledged nothing, and nothing queued for the file was sent. */
+export function isUnsent(state: LocalState, file: LocalFile): boolean {
+	if (file.revision > 0) {
+		return false;
 	}
 
-	const sent = state.attempted.includes(deletion.opId);
-	state.pending = state.pending.filter((op) => op !== deletion);
-	state.attempted = state.attempted.filter((opId) => opId !== deletion.opId);
+	return !state.pending.some((op) => op.fileId === file.id && state.attempted.includes(op.opId));
+}
 
-	return { sent };
+/** Takes the file's operations out of the queue. The caller releases the attachments they stored. */
+export function withdrawOperations(state: LocalState, fileId: string): Operation[] {
+	const withdrawn = state.pending.filter((op) => op.fileId === fileId);
+	for (const operation of withdrawn) {
+		dequeue(state, operation.opId);
+	}
+
+	return withdrawn;
+}
+
+export function dequeue(state: LocalState, opId: string): void {
+	state.pending = state.pending.filter((op) => op.opId !== opId);
+	state.attempted = state.attempted.filter((attempted) => attempted !== opId);
+}
+
+/** The attachment an operation sends. Its bytes stay in the local store until the operation leaves the queue. */
+export function attachmentOf(operation: Operation): BlobRef | undefined {
+	if ("content" in operation && operation.content.kind === "blob") {
+		return operation.content.blob;
+	}
+
+	return undefined;
 }
 
 function lastFileOperation(pending: Operation[], fileId: string): Operation | undefined {

@@ -1,7 +1,6 @@
 import { digest, isExcluded } from "@cf-sync/protocol";
 import type { FileRecord, Snapshot } from "@cf-sync/protocol";
 
-import { blobKey } from "../domain/storage-keys";
 import type { LocalFile } from "../domain/sync-state";
 import type { VaultPort } from "../ports/vault-port";
 import type { Documents } from "../service/documents";
@@ -117,8 +116,8 @@ export class ReconcileVault {
 		const unsent = this.state.data.files.filter(
 			(file) => file.revision === 0 && isExcluded(file.path, exclusions),
 		);
-		if (unsent.length > 0) {
-			await this.forgetUnsent(unsent);
+		for (const file of unsent) {
+			await this.changes.forget(file);
 		}
 
 		// Local changes under an exclusion were ignored while it applied.
@@ -135,7 +134,7 @@ export class ReconcileVault {
 
 		const remoteByPath = new Map(snapshot.files.map((file) => [file.path, file]));
 		const plan: InitialPlan = { collisions: [], identical: [] };
-		for (const local of this.state.data.files) {
+		for (const local of this.state.liveFiles()) {
 			const remote = remoteByPath.get(local.path);
 			// A file adopted by an interrupted earlier attempt already has the remote identity.
 			if (!remote || remote.id === local.id) {
@@ -174,46 +173,21 @@ export class ReconcileVault {
 			return;
 		}
 
-		const local = this.state.data.files.find((file) => file.id === identical.localId);
+		const local = this.state.fileAt(identical.remote.path);
 		// A local file changed since planning is kept as a local change and preserved as a separate copy.
-		if (!local || !(await this.isStillIdentical(local, identical.remote))) {
+		if (
+			local?.id !== identical.localId ||
+			!(await this.isStillIdentical(local, identical.remote))
+		) {
 			return;
 		}
 
-		await this.forgetUnsent([local]);
+		await this.changes.forget(local);
 		await this.receive.run(fetched);
 	}
 
-	/** Forgets files the server never received, together with what was queued and stored to send them. */
-	private async forgetUnsent(locals: LocalFile[]): Promise<void> {
-		const ids = new Set(locals.map((local) => local.id));
-		const state = this.state.data;
-		const queued = state.pending.filter((operation) => ids.has(operation.fileId));
-		state.pending = state.pending.filter((operation) => !ids.has(operation.fileId));
-		state.files = state.files.filter((file) => !ids.has(file.id));
-		// Saved first: a restart must not find a queued operation whose stored attachment is gone.
-		await this.state.persist();
-
-		for (const id of ids) {
-			await this.documents.discard(id);
-		}
-
-		for (const operation of queued) {
-			if ("content" in operation && operation.content.kind === "blob") {
-				await this.state.store.delete(blobKey(operation.content.blob.key));
-			}
-		}
-	}
-
 	private async isStillIdentical(local: LocalFile, remote: FileRecord): Promise<boolean> {
-		if (local.path !== remote.path || local.digest !== remote.digest) {
-			return false;
-		}
-
-		const deleting = this.state.data.pending.some(
-			(op) => op.fileId === local.id && op.type === "delete",
-		);
-		if (deleting) {
+		if (local.digest !== remote.digest) {
 			return false;
 		}
 

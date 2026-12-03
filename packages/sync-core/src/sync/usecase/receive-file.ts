@@ -168,7 +168,7 @@ export class ReceiveFile {
 				return false;
 			}
 
-			await this.changes.delete(local.path);
+			await this.changes.delete(local.path, local);
 
 			return true;
 		}
@@ -218,7 +218,7 @@ export class ReceiveFile {
 	}
 
 	private async preparePath(local: LocalFile, remote: FileRecord): Promise<boolean> {
-		let occupant = this.state.data.files.find((file) => file.path === remote.path);
+		let occupant = this.state.fileAt(remote.path);
 		if (occupant?.id === local.id) {
 			occupant = undefined;
 		}

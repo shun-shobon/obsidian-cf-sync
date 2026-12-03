@@ -11,7 +11,13 @@ import type { LocalFile } from "../domain/sync-state";
 import type { StoredData } from "../ports/sync-store";
 import type { VaultPort } from "../ports/vault-port";
 import type { BorrowedDoc, Documents } from "../service/documents";
-import { appendContent, contentOperation, withdrawDeletion } from "../service/pending-operations";
+import {
+	appendContent,
+	attachmentOf,
+	contentOperation,
+	isUnsent,
+	withdrawOperations,
+} from "../service/pending-operations";
 import type { SyncState } from "../service/sync-state";
 import { replaceText } from "../service/text";
 
@@ -41,7 +47,7 @@ export class LocalChanges {
 
 	async scan(): Promise<void> {
 		const paths = await this.vault.list();
-		const byPath = this.filesByPath();
+		const byPath = new Map(this.state.liveFiles().map((file) => [file.path, file]));
 		for (const path of paths) {
 			await this.captureFile(path, byPath.get(path));
 		}
@@ -51,7 +57,7 @@ export class LocalChanges {
 		}
 
 		const present = new Set(paths);
-		for (const file of this.state.data.files) {
+		for (const file of this.state.liveFiles()) {
 			if (!present.has(file.path)) {
 				await this.delete(file.path, file);
 			}
@@ -59,7 +65,7 @@ export class LocalChanges {
 	}
 
 	async rename(oldPath: string, path: string): Promise<void> {
-		const file = this.filesByPath().get(oldPath);
+		const file = this.state.fileAt(oldPath);
 		// The server refuses every change to a file under an exclusion, so a file leaving one starts as a new file.
 		if (!file || isExcluded(oldPath, this.state.data.exclusions)) {
 			await this.capture(path);
@@ -81,6 +87,12 @@ export class LocalChanges {
 		}
 
 		v.parse(pathSchema, path);
+		// The rename has replaced the file that was at the destination.
+		const replaced = this.state.fileAt(path);
+		if (replaced && replaced !== file) {
+			await this.delete(path, replaced);
+		}
+
 		file.path = path;
 		this.state.data.pending.push({
 			type: "move",
@@ -94,15 +106,16 @@ export class LocalChanges {
 	}
 
 	async delete(path: string, known?: LocalFile): Promise<void> {
-		const file = known ?? this.filesByPath().get(path);
+		const file = known ?? this.state.fileAt(path);
 		if (!file || isExcluded(path, this.state.data.exclusions)) {
 			return;
 		}
 
-		const alreadyQueued = this.state.data.pending.some(
-			(operation) => operation.fileId === file.id && operation.type === "delete",
-		);
-		if (alreadyQueued) {
+		// The server has never heard of the file, so there is nothing to delete there.
+		if (isUnsent(this.state.data, file)) {
+			await this.forget(file);
+			this.onQueued();
+
 			return;
 		}
 
@@ -116,27 +129,24 @@ export class LocalChanges {
 		this.onQueued();
 	}
 
-	async capture(path: string): Promise<void> {
-		await this.captureFile(path, this.filesByPath().get(path));
-	}
+	/** Forgets a file together with what was queued and stored to send it. */
+	async forget(file: LocalFile): Promise<void> {
+		const withdrawn = withdrawOperations(this.state.data, file.id);
+		this.state.forgetFile(file.id);
+		// Saved first: a restart must not find a queued operation whose stored attachment is gone.
+		await this.state.persist();
+		await this.documents.discard(file.id);
 
-	/**
-	 * The file that owns each path. A file waiting for its deletion yields its path to a file that has taken it
-	 * since, which must not be mistaken for the deleted file coming back.
-	 */
-	private filesByPath(): Map<string, LocalFile> {
-		const deletions = this.state.data.pending.filter((operation) => operation.type === "delete");
-		const deleting = new Set(deletions.map((operation) => operation.fileId));
-		const owners = new Map<string, LocalFile>();
-
-		for (const file of this.state.data.files) {
-			const owner = owners.get(file.path);
-			if (!owner || deleting.has(owner.id)) {
-				owners.set(file.path, file);
+		for (const operation of withdrawn) {
+			const attachment = attachmentOf(operation);
+			if (attachment) {
+				await this.state.store.delete(blobKey(attachment.key));
 			}
 		}
+	}
 
-		return owners;
+	async capture(path: string): Promise<void> {
+		await this.captureFile(path, this.state.fileAt(path));
 	}
 
 	async editorChanged(file: LocalFile, doc: Y.Doc): Promise<void> {
@@ -160,39 +170,12 @@ export class LocalChanges {
 		}
 
 		const hash = await digest(bytes);
-		if (known) {
-			const resend = await this.cancelDeletion(known);
-			if (!resend && (await this.reconcileDiskBaseline(known, hash))) {
-				return;
-			}
+		if (known && (await this.reconcileDiskBaseline(known, hash))) {
+			return;
 		}
 
 		const file = known ?? this.addFile(path);
 		await this.captureContent(file, bytes, hash, text);
-	}
-
-	/**
-	 * A file found at its path is not deleted after all, so a deletion still in the queue is taken back.
-	 * Returns true when the content has to be sent even if it is unchanged.
-	 */
-	private async cancelDeletion(file: LocalFile): Promise<boolean> {
-		const deletion = withdrawDeletion(this.state.data, file.id);
-		if (!deletion) {
-			return false;
-		}
-
-		if (deletion.sent) {
-			// The server may have deleted the file anyway. It keeps an edit to a deleted file as a recovery copy,
-			// so none of the content counts as sent any more.
-			file.digest = "";
-
-			return true;
-		}
-
-		await this.state.persist();
-		this.onQueued();
-
-		return false;
 	}
 
 	private async reconcileDiskBaseline(file: LocalFile, hash: string): Promise<boolean> {

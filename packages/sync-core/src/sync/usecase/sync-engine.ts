@@ -1,4 +1,3 @@
-import { isExcluded } from "@cf-sync/protocol";
 import type { Operation, OperationResult } from "@cf-sync/protocol";
 import type * as Y from "yjs";
 
@@ -393,14 +392,9 @@ export class SyncEngine {
 	private editorChanged(file: LocalFile, doc: Y.Doc): void {
 		void this.session
 			.enqueue(async () => {
-				if (
-					this.lifecycle.phase === "disposed" ||
-					isExcluded(file.path, this.state.data.exclusions)
-				) {
-					return;
-				}
-				// The document was replaced or deleted while this edit waited; the editor's save captures the text instead.
-				if (this.session.documents.get(file.id) !== doc) {
+				// The file was deleted or excluded, or its document replaced, while this edit waited.
+				// The text is not lost: a file the editor still saves is captured from the disk.
+				if (this.lifecycle.phase === "disposed" || this.editors.get(file.path) !== doc) {
 					return;
 				}
 

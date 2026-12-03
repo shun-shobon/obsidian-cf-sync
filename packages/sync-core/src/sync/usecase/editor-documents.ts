@@ -90,9 +90,7 @@ export class EditorDocuments {
 	}
 
 	private syncedFileByPath(path: string): LocalFile | undefined {
-		const file = this.session.state.data.files.find((candidate) => candidate.path === path);
-
-		return this.synced(file);
+		return this.synced(this.session.state.fileAt(path));
 	}
 
 	private syncedFileByDoc(doc: Y.Doc): LocalFile | undefined {
@@ -103,7 +101,8 @@ export class EditorDocuments {
 	}
 
 	private synced(file: LocalFile | undefined): LocalFile | undefined {
-		if (!file || isExcluded(file.path, this.session.state.data.exclusions)) {
+		const { state } = this.session;
+		if (!file || !state.isLive(file) || isExcluded(file.path, state.data.exclusions)) {
 			return undefined;
 		}
 

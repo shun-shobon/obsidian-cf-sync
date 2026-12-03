@@ -7,15 +7,10 @@ import type { LocalFile } from "../domain/sync-state";
 import type { RestApiPort } from "../ports/api-port";
 import type { StoredData } from "../ports/sync-store";
 import type { Documents } from "../service/documents";
-import { rebasePending } from "../service/pending-operations";
+import { attachmentOf, dequeue, rebasePending } from "../service/pending-operations";
 import type { SyncState } from "../service/sync-state";
 
 type Lane = "text" | "other";
-
-interface Claimed {
-	operation: Operation;
-	local: LocalFile | undefined;
-}
 
 export class SendPending {
 	private readonly lanes: Record<Lane, Promise<void>> = {
@@ -71,24 +66,24 @@ export class SendPending {
 
 	private async sendAll(lane: Lane, signal?: AbortSignal): Promise<void> {
 		for (;;) {
-			const claimed = await this.serialize(() => this.claimNext(lane), signal);
-			if (!claimed) {
+			const operation = await this.serialize(() => this.claimNext(lane), signal);
+			if (!operation) {
 				return;
 			}
 
-			await this.send(claimed, signal);
+			await this.send(operation, signal);
 		}
 	}
 
-	private async claimNext(lane: Lane): Promise<Claimed | undefined> {
+	private async claimNext(lane: Lane): Promise<Operation | undefined> {
 		const next = this.selectNext(lane);
 		if (!next) {
 			return undefined;
 		}
 
-		await this.markAttempted(next.operation);
+		await this.markAttempted(next);
 
-		return { operation: structuredClone(next.operation), local: next.local };
+		return structuredClone(next);
 	}
 
 	/**
@@ -96,7 +91,7 @@ export class SendPending {
 	 * that takes a path also waits for every older move and deletion: until those arrive, the server still
 	 * holds the path they free and would keep the newcomer as a conflict copy.
 	 */
-	private selectNext(lane: Lane): Claimed | undefined {
+	private selectNext(lane: Lane): Operation | undefined {
 		const seen = new Set<string>();
 		let pathBeingFreed = false;
 
@@ -111,13 +106,13 @@ export class SendPending {
 			}
 
 			// An operation under an exclusion is not sent, so nothing waits for it either.
-			const local = this.state.data.files.find((file) => file.id === operation.fileId);
+			const local = this.localFile(operation);
 			if (local && isExcluded(local.path, this.state.data.exclusions)) {
 				continue;
 			}
 
 			if (eligible) {
-				return { operation, local };
+				return operation;
 			}
 
 			pathBeingFreed = true;
@@ -126,7 +121,11 @@ export class SendPending {
 		return undefined;
 	}
 
-	private async send({ operation, local }: Claimed, signal?: AbortSignal): Promise<void> {
+	private localFile(operation: Operation): LocalFile | undefined {
+		return this.state.data.files.find((file) => file.id === operation.fileId);
+	}
+
+	private async send(operation: Operation, signal?: AbortSignal): Promise<void> {
 		// Network and attachment transfers never hold the local state queue.
 		await this.uploadContent(operation, signal);
 		// An upload can outlive its connection, which must not send the operation any more.
@@ -134,20 +133,22 @@ export class SendPending {
 		const result = await this.operate(operation);
 
 		await this.serialize(async () => {
-			await this.acknowledge(operation, result, local);
+			await this.acknowledge(operation, result);
 			this.onAcknowledged?.(operation, result);
-			if ("content" in operation && operation.content.kind === "blob") {
-				await this.state.store.delete(blobKey(operation.content.blob.key));
+
+			const attachment = attachmentOf(operation);
+			if (attachment) {
+				await this.state.store.delete(blobKey(attachment.key));
 			}
 		}, signal);
 	}
 
 	private async uploadContent(operation: Operation, signal?: AbortSignal): Promise<void> {
-		if (!("content" in operation) || operation.content.kind !== "blob") {
+		const blob = attachmentOf(operation);
+		if (!blob) {
 			return;
 		}
 
-		const blob = operation.content.blob;
 		const bytes = await this.state.store.get(blobKey(blob.key));
 		if (!bytes) {
 			throw new Error(t(($) => $.errors.missingAttachment));
@@ -167,51 +168,32 @@ export class SendPending {
 		await this.state.persist();
 	}
 
-	private async acknowledge(
-		operation: Operation,
-		result: OperationResult,
-		local: LocalFile | undefined,
-	): Promise<void> {
-		const state = this.state.data;
-		state.pending = state.pending.filter((entry) => entry.opId !== operation.opId);
-		state.attempted = state.attempted.filter((id) => id !== operation.opId);
+	private async acknowledge(operation: Operation, result: OperationResult): Promise<void> {
+		dequeue(this.state.data, operation.opId);
 
 		const file = result.file;
 		if (file && result.conflict) {
 			this.state.reportConflict(file, conflictMessage(result));
 		}
 
-		// A deletion conflict returns a separate preserved file, not a new identity for the deleted file.
+		// The record has waited for this without a path. A deletion conflict returns a separate preserved file,
+		// not a new identity for the deleted one.
 		if (operation.type === "delete") {
-			await this.forgetDeleted(operation.fileId);
+			this.state.forgetFile(operation.fileId);
+			await this.state.persist();
+			await this.documents.discard(operation.fileId);
 
 			return;
 		}
 
+		// The file may have been forgotten while the operation travelled.
+		const local = this.localFile(operation);
 		let savedData: StoredData | undefined;
 		if (file && local) {
 			savedData = await this.updateBaseline(local, operation, result, file);
 		}
 
 		await this.state.persist(savedData);
-	}
-
-	/**
-	 * The record goes with the acknowledgment. Left for the next reconciliation, it would take a file
-	 * created at its path in the meantime for the deleted one and remove it.
-	 */
-	private async forgetDeleted(fileId: string): Promise<void> {
-		// Operations queued behind the deletion still refer to the record.
-		const queued = this.state.data.pending.some((entry) => entry.fileId === fileId);
-		if (queued) {
-			await this.state.persist();
-
-			return;
-		}
-
-		this.state.forgetFile(fileId);
-		await this.state.persist();
-		await this.documents.discard(fileId);
 	}
 
 	private async updateBaseline(
