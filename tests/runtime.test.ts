@@ -476,6 +476,60 @@ describe("client engine against the real DO", () => {
 		}
 	}, 30_000);
 
+	it("keeps each note's own text when two devices move different notes to one freed path", async () => {
+		const { mf } = await start();
+		const left = await createRuntimeClient(mf, { "a.md": "A", "b.md": "B", "c.md": "C" });
+		const right = await createRuntimeClient(mf, {});
+
+		try {
+			await left.engine.start();
+			await right.engine.start();
+			const ids = new Map((await left.api.snapshot()).files.map((file) => [file.path, file.id]));
+			left.engine.pause();
+			await left.vault.remove("a.md");
+			await left.engine.captureDelete("a.md");
+			await left.vault.rename("b.md", "a.md");
+			await left.engine.captureRename("b.md", "a.md");
+
+			// The other device's move arrives while this device still waits for the answer to its deletion.
+			const operate = left.api.operate.bind(left.api);
+			let answer!: () => void;
+			const held = new Promise<void>((resolve) => {
+				answer = resolve;
+			});
+			const deleting = new Promise<void>((resolve) => {
+				vi.spyOn(left.api, "operate").mockImplementation(async (operation) => {
+					if (operation.type === "delete") {
+						resolve();
+						await held;
+					}
+
+					return await operate(operation);
+				});
+			});
+			const resuming = left.engine.resume();
+			await deleting;
+			await right.vault.remove("a.md");
+			await right.engine.captureDelete("a.md");
+			await right.vault.rename("c.md", "a.md");
+			await right.engine.captureRename("c.md", "a.md");
+			await right.engine.syncNow();
+			await vi.waitFor(() => expect(left.vault.files.has("c.md")).toBe(false));
+			answer();
+			await resuming;
+			await left.engine.syncNow();
+
+			const { files } = await left.api.snapshot();
+			const textOf = (id: string) => left.text(files.find((file) => file.id === id)!.path);
+			expect(files).toHaveLength(2);
+			expect(textOf(ids.get("b.md")!)).toBe("B");
+			expect(textOf(ids.get("c.md")!)).toBe("C");
+		} finally {
+			await left.engine.dispose();
+			await right.engine.dispose();
+		}
+	}, 30_000);
+
 	it("creates a note put back after its deletion reached the server as a new note", async () => {
 		const { mf } = await start();
 		const { engine, vault, api } = await createRuntimeClient(mf, { "note.md": "base" });
