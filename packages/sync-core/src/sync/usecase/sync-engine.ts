@@ -83,11 +83,10 @@ export class SyncEngine {
 		await this.session.enqueue(async () => {
 			this.reportStatus();
 			await this.state.load();
-			await this.session.recoverLocalChanges();
 			// The first report was made before the stored counts were loaded.
 			this.reportStatus();
 		});
-		await this.syncNow();
+		await this.rescan();
 	}
 
 	pause(): void {
@@ -114,14 +113,24 @@ export class SyncEngine {
 		}
 
 		this.disconnect({ phase: "connecting" });
+		await this.rescan();
+	}
+
+	/** Looks for local changes whose events never arrived, then synchronizes. */
+	private async rescan(): Promise<void> {
 		const { signal } = this.connection;
-		await this.session.enqueue(async () => {
-			// A refresh overtaken while it waited leaves the scan to its successor.
-			if (!signal.aborted) {
-				await this.session.recoverLocalChanges();
-			}
-		});
-		await this.syncNow();
+		try {
+			await this.session.enqueue(async () => {
+				// Overtaken while it waited, this leaves the scan to its successor.
+				if (!signal.aborted) {
+					await this.session.recoverLocalChanges();
+				}
+			});
+		} finally {
+			// A scan that failed is the caller's to report. The engine still connects: the other files
+			// keep synchronizing, and a file that cannot be read may turn out to be excluded by now.
+			await this.syncNow();
+		}
 	}
 
 	async dispose(): Promise<void> {

@@ -371,6 +371,19 @@ describe("a note that is not UTF-8 text", () => {
 		expect(vault.files.get("memo.md")).toEqual(shiftJis);
 	});
 
+	it("does not keep the other files from synchronizing after a scan found it", async () => {
+		const { server, api, vault, engine, statuses } = await started({ "note.md": encode("text") });
+		const connect = vi.spyOn(api, "connect");
+
+		await vault.write("note.md", encode("text edited"));
+		await vault.write("memo.md", shiftJis);
+		await expect(engine.refresh()).rejects.toThrow("memo.md is not UTF-8 text");
+
+		expect(connect).toHaveBeenCalledOnce();
+		expect(statuses.at(-1)?.phase).toBe("synced");
+		expect(remoteNote(server, "note.md").doc.getText("content").toString()).toBe("text edited");
+	});
+
 	it("is left untouched when a later scan finds it", async () => {
 		const { server, api, vault, store, engine } = await started({ "note.md": encode("text") });
 
