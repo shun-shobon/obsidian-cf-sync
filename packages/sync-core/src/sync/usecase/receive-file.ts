@@ -106,7 +106,7 @@ export class ReceiveFile {
 			return false;
 		}
 
-		const occupied = await this.preparePath(local, remote);
+		const destination = await this.preparePath(local, remote, disk);
 		// The editor may have detached while this task awaited; then the file needs the write below.
 		if (this.heldByEditor(existing)) {
 			await this.commitReceived(existing, local, fetched, content, local.diskDigest);
@@ -115,14 +115,13 @@ export class ReceiveFile {
 			return true;
 		}
 
-		let expected = disk;
-		if (occupied) {
-			expected = undefined;
-		}
+		await this.saveIncoming(remote, content, destination);
 
-		await this.saveIncoming(remote, content, expected);
-
-		const written = await this.vault.writeIfUnchanged(remote.path, expected?.bytes, content.bytes);
+		const written = await this.vault.writeIfUnchanged(
+			remote.path,
+			destination?.bytes,
+			content.bytes,
+		);
 		if (!written) {
 			await this.captureInterruptedWrite(existing, remote, content);
 
@@ -173,6 +172,10 @@ export class ReceiveFile {
 			return true;
 		}
 
+		if (local && (await this.captureDestination(local, remote))) {
+			return true;
+		}
+
 		// The disk lags behind the editor until Obsidian saves, so it cannot show a local change.
 		if (inEditor) {
 			return false;
@@ -184,6 +187,21 @@ export class ReceiveFile {
 		}
 
 		await this.changes.capture(baseline.path);
+
+		return true;
+	}
+
+	/** A file that appeared at the destination of a move is a local change the move must not overwrite. */
+	private async captureDestination(local: LocalFile, remote: FileRecord): Promise<boolean> {
+		if (local.path === remote.path || this.state.fileAt(remote.path)) {
+			return false;
+		}
+
+		if (!(await this.vault.exists(remote.path))) {
+			return false;
+		}
+
+		await this.changes.capture(remote.path);
 
 		return true;
 	}
@@ -217,7 +235,15 @@ export class ReceiveFile {
 		return { bytes, digest: await digest(bytes), update, borrowed };
 	}
 
-	private async preparePath(local: LocalFile, remote: FileRecord): Promise<boolean> {
+	/**
+	 * Moves another file out of the remote path and this file into it.
+	 * Returns what the path holds afterwards, which is what the write may replace.
+	 */
+	private async preparePath(
+		local: LocalFile,
+		remote: FileRecord,
+		disk: DiskFile | undefined,
+	): Promise<DiskFile | undefined> {
 		let occupant = this.state.fileAt(remote.path);
 		if (occupant?.id === local.id) {
 			occupant = undefined;
@@ -230,9 +256,16 @@ export class ReceiveFile {
 		const needsMove = local.path !== remote.path && (await this.vault.exists(local.path));
 		if (needsMove) {
 			await this.vault.rename(local.path, remote.path);
+
+			return disk;
 		}
 
-		return occupant !== undefined;
+		// The path was read while the other file still held it.
+		if (occupant) {
+			return undefined;
+		}
+
+		return disk;
 	}
 
 	private async protectOccupant(occupant: LocalFile, path: string): Promise<void> {
