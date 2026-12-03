@@ -64,6 +64,10 @@ export class LocalChanges {
 		}
 	}
 
+	async capture(path: string): Promise<void> {
+		await this.captureFile(path, this.state.fileAt(path));
+	}
+
 	async rename(oldPath: string, path: string): Promise<void> {
 		const file = this.state.fileAt(oldPath);
 		// The server refuses every change to a file under an exclusion, so a file leaving one starts as a new file.
@@ -143,10 +147,6 @@ export class LocalChanges {
 				await this.state.store.delete(blobKey(attachment.key));
 			}
 		}
-	}
-
-	async capture(path: string): Promise<void> {
-		await this.captureFile(path, this.state.fileAt(path));
 	}
 
 	async editorChanged(file: LocalFile, doc: Y.Doc): Promise<void> {

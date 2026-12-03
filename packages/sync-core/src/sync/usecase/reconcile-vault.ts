@@ -59,6 +59,7 @@ export class ReconcileVault {
 		return true;
 	}
 
+	/** Runs after everything was sent: brings the local files to the state the server reports. */
 	async run(snapshot: Snapshot, signal?: AbortSignal): Promise<void> {
 		await this.serialize(() => this.applyExclusions(snapshot.exclusions), signal);
 
@@ -72,37 +73,6 @@ export class ReconcileVault {
 			this.state.data.r2Revision = Math.max(this.state.data.r2Revision, snapshot.r2Revision);
 			await this.state.persist();
 		}, signal);
-	}
-
-	/** Returns the files that could not be applied. */
-	private async receiveFiles(
-		files: FileRecord[],
-		snapshot: Snapshot,
-		signal?: AbortSignal,
-	): Promise<FileRecord[]> {
-		const skipped: FileRecord[] = [];
-
-		for (const remote of files) {
-			const needed = await this.serialize(() => this.needsFetch(remote, snapshot), signal);
-			if (!needed) {
-				continue;
-			}
-
-			// Fetch attachments outside the state queue so active editors keep working.
-			const fetched = await this.receive.fetch(remote.id, signal);
-			const applied = await this.serialize(async () => {
-				if (this.hasPending(remote.id)) {
-					return true;
-				}
-
-				return await this.receive.run(fetched);
-			}, signal);
-			if (!applied) {
-				skipped.push(remote);
-			}
-		}
-
-		return skipped;
 	}
 
 	private async applyExclusions(exclusions: string[], firstScan = false): Promise<void> {
@@ -155,15 +125,6 @@ export class ReconcileVault {
 		return matches;
 	}
 
-	private async markInitialized(): Promise<void> {
-		if (this.state.data.initialized) {
-			return;
-		}
-
-		this.state.data.initialized = true;
-		await this.state.persist();
-	}
-
 	private async confirmCollisions(paths: string[]): Promise<boolean> {
 		// A reconnect while the dialog is open starts over, which must not ask again.
 		const unconfirmed = paths.filter((path) => !this.confirmedPaths.has(path));
@@ -208,6 +169,46 @@ export class ReconcileVault {
 		const text = this.documents.get(local.id)!.getText("content").toString();
 
 		return (await digest(encoder.encode(text))) === remote.digest;
+	}
+
+	private async markInitialized(): Promise<void> {
+		if (this.state.data.initialized) {
+			return;
+		}
+
+		this.state.data.initialized = true;
+		await this.state.persist();
+	}
+
+	/** Returns the files that could not be applied. */
+	private async receiveFiles(
+		files: FileRecord[],
+		snapshot: Snapshot,
+		signal?: AbortSignal,
+	): Promise<FileRecord[]> {
+		const skipped: FileRecord[] = [];
+
+		for (const remote of files) {
+			const needed = await this.serialize(() => this.needsFetch(remote, snapshot), signal);
+			if (!needed) {
+				continue;
+			}
+
+			// Fetch attachments outside the state queue so active editors keep working.
+			const fetched = await this.receive.fetch(remote.id, signal);
+			const applied = await this.serialize(async () => {
+				if (this.hasPending(remote.id)) {
+					return true;
+				}
+
+				return await this.receive.run(fetched);
+			}, signal);
+			if (!applied) {
+				skipped.push(remote);
+			}
+		}
+
+		return skipped;
 	}
 
 	private needsFetch(remote: FileRecord, snapshot: Snapshot): boolean {
