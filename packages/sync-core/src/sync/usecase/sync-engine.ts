@@ -367,7 +367,7 @@ export class SyncEngine {
 
 	private async receiveChange(message: ChangeNotification, signal: AbortSignal): Promise<void> {
 		// Downloading outside the queue keeps editors and captures working meanwhile.
-		const fetched = await this.session.receive.fetchChange(message);
+		const fetched = await this.session.receive.fetchChange(message, signal);
 
 		await this.session.enqueue(async () => {
 			const applied = await this.session.receive.applyChange(message, fetched);

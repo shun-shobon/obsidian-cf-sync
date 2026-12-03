@@ -45,14 +45,14 @@ export class ReceiveFile {
 		private readonly changes: LocalChanges,
 	) {}
 
-	async fetchChange(message: ChangeNotification): Promise<FetchedFile> {
+	async fetchChange(message: ChangeNotification, signal?: AbortSignal): Promise<FetchedFile> {
 		const known = this.state.data.files.some((file) => file.id === message.fileId);
 		// A text notification carries only a delta, which an unknown file has nothing to apply to.
 		if (message.type === "text" && known) {
 			return { file: message.file, content: { kind: "text", update: message.update } };
 		}
 
-		return await this.fetch(message.fileId);
+		return await this.fetch(message.fileId, signal);
 	}
 
 	/** Returns false when the change is left to the next reconciliation instead. */
@@ -73,13 +73,15 @@ export class ReceiveFile {
 		return applied;
 	}
 
-	async fetch(fileId: string): Promise<FetchedFile> {
+	async fetch(fileId: string, signal?: AbortSignal): Promise<FetchedFile> {
 		const document = await this.api.document(fileId);
 
 		if (document.content.kind === "text") {
 			return { file: document.file, content: document.content };
 		}
 
+		// A connection that ended meanwhile must not start a download nobody will use.
+		signal?.throwIfAborted();
 		const bytes = await this.api.download(document.content.blob);
 
 		return { file: document.file, content: { kind: "blob", bytes } };

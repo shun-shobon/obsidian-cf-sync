@@ -3,7 +3,9 @@ import type { ServerMessage } from "@cf-sync/protocol";
 import { describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 
+import type { ApiPort } from "../src/sync/ports/api-port";
 import { SyncOnce } from "../src/sync/usecase/sync-once";
+import { withAttachments } from "./helpers/attachment-api";
 import { Store } from "./helpers/memory-store";
 import { useClients } from "./helpers/sync-client";
 import { Server } from "./helpers/sync-server";
@@ -126,6 +128,39 @@ describe("a file renamed on another device", () => {
 		texts.sort((left, right) => left.localeCompare(right));
 		expect(vault.text("Archive.md")).toBe("remote");
 		expect(texts).toEqual(["local", "remote"]);
+	});
+});
+
+describe("an attachment added on another device", () => {
+	it("is not downloaded once the connection that asked for it has ended", async () => {
+		const server = new Server();
+		const attachments = withAttachments(server);
+		const api: ApiPort = { ...server.api, ...attachments.api };
+		const other = new Vault();
+		await other.write("scan.pdf", new Uint8Array([1, 2, 3]));
+		await new SyncOnce({ vault: other, store: new Store(), api }).run();
+
+		const fetchDocument = api.document.bind(api);
+		let answer!: () => void;
+		const held = new Promise<void>((resolve) => {
+			answer = resolve;
+		});
+		const requested = new Promise<void>((resolve) => {
+			vi.spyOn(api, "document").mockImplementation(async (id) => {
+				resolve();
+				await held;
+
+				return await fetchDocument(id);
+			});
+		});
+		const { engine } = clients.create(server, { api });
+		const starting = engine.start();
+		await requested;
+		engine.pause();
+		answer();
+		await starting;
+
+		expect(attachments.downloads).toEqual([]);
 	});
 });
 

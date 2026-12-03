@@ -50,7 +50,7 @@ export class ReconcileVault {
 		}
 
 		for (const identical of matches.identical) {
-			const fetched = await this.receive.fetch(identical.remote.id);
+			const fetched = await this.receive.fetch(identical.remote.id, signal);
 			await this.serialize(() => this.adoptIdentical(identical, fetched), signal);
 		}
 
@@ -89,7 +89,7 @@ export class ReconcileVault {
 			}
 
 			// Fetch attachments outside the state queue so active editors keep working.
-			const fetched = await this.receive.fetch(remote.id);
+			const fetched = await this.receive.fetch(remote.id, signal);
 			const applied = await this.serialize(async () => {
 				if (this.hasPending(remote.id)) {
 					return true;
