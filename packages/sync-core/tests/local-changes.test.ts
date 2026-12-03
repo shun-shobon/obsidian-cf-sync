@@ -357,13 +357,28 @@ describe("a note that is not UTF-8 text", () => {
 		expect([...server.docs.values()].map(({ file }) => file.path)).toEqual(["note.md"]);
 	});
 
-	it("is left untouched when it is found by the scan", async () => {
+	it("stops a first connection with an error that names it", async () => {
 		const vault = new Vault();
 		await vault.write("memo.md", shiftJis);
-		const { engine } = clients.create(new Server(), { vault });
+		const { engine, statuses } = clients.create(new Server(), { vault });
 
-		await expect(engine.start()).rejects.toThrow("memo.md is not UTF-8 text");
+		await engine.start();
+
+		expect(statuses.at(-1)).toMatchObject({
+			phase: "error",
+			error: "memo.md is not UTF-8 text and cannot be synced as a note.",
+		});
+		expect(vault.files.get("memo.md")).toEqual(shiftJis);
+	});
+
+	it("is left untouched when a later scan finds it", async () => {
+		const { server, api, vault, store, engine } = await started({ "note.md": encode("text") });
+
+		await vault.write("memo.md", shiftJis);
 		await expect(engine.refresh()).rejects.toThrow("memo.md is not UTF-8 text");
+		await clients.stop(engine);
+		const restarted = clients.create(server, { vault, store, api });
+		await expect(restarted.engine.start()).rejects.toThrow("memo.md is not UTF-8 text");
 
 		expect(vault.files.get("memo.md")).toEqual(shiftJis);
 	});

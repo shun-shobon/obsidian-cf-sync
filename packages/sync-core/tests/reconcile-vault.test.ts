@@ -143,15 +143,37 @@ describe("shared exclusions", () => {
 		expect(remotePaths(server)).toEqual(["skip/new.md"]);
 	});
 
-	it("drops what a first connection queued for files under an exclusion", async () => {
+	it("leaves files under an exclusion unread on a first connection", async () => {
 		const server = new Server();
 		server.exclusions = ["skip"];
 		const vault = new Vault();
-		await vault.write("skip/private.md", encode("private"));
+		await vault.write("note.md", encode("note"));
+		await vault.write("skip/legacy.md", new Uint8Array([0x83, 0x65, 0x83, 0x58, 0x83, 0x67]));
 		await vault.write("skip/image.png", new Uint8Array([1, 2, 3]));
-		const { engine, statuses, store } = clients.create(server, { vault });
+		const read = vi.spyOn(vault, "read");
+		const { engine, statuses } = clients.create(server, { vault });
 
 		await engine.start();
+
+		const excludedReads = read.mock.calls.filter(([path]) => path.startsWith("skip/"));
+		expect(excludedReads).toEqual([]);
+		expect(statuses.at(-1)).toMatchObject({ phase: "synced", pending: 0 });
+		expect(remotePaths(server)).toEqual(["note.md"]);
+	});
+
+	it("drops what was queued for a file before its path was excluded", async () => {
+		const server = new Server();
+		const { engine, vault, statuses, store } = clients.create(server);
+		await engine.start();
+
+		engine.pause();
+		await vault.write("skip/private.md", encode("private"));
+		await engine.capture("skip/private.md");
+		await vault.write("skip/image.png", new Uint8Array([1, 2, 3]));
+		await engine.capture("skip/image.png");
+		server.exclusions = ["skip"];
+		server.revision++;
+		await engine.resume();
 
 		expect(statuses.at(-1)).toMatchObject({ phase: "synced", pending: 0 });
 		expect(store.state!.pending).toEqual([]);

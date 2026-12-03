@@ -108,7 +108,7 @@ export class ReconcileVault {
 		return skipped;
 	}
 
-	private async applyExclusions(exclusions: string[]): Promise<void> {
+	private async applyExclusions(exclusions: string[], firstScan = false): Promise<void> {
 		const lifted = this.state.data.exclusions.some((path) => !exclusions.includes(path));
 		this.state.data.exclusions = exclusions;
 
@@ -121,14 +121,15 @@ export class ReconcileVault {
 		}
 
 		// Local changes under an exclusion were ignored while it applied.
-		if (lifted) {
+		if (lifted || firstScan) {
 			await this.changes.scan();
 		}
 	}
 
 	private async planInitial(snapshot: Snapshot): Promise<InitialPlan | undefined> {
-		await this.applyExclusions(snapshot.exclusions);
-		if (this.state.data.initialized) {
+		const first = !this.state.data.initialized;
+		await this.applyExclusions(snapshot.exclusions, first);
+		if (!first) {
 			return undefined;
 		}
 

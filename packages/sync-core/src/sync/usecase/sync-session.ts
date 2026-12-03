@@ -99,7 +99,11 @@ export class SyncSession {
 	/** Recovery must run before scanning so an interrupted incoming write is not captured as a local edit. */
 	async recoverLocalChanges(): Promise<void> {
 		await this.recovery.run();
-		await this.changes.scan();
+		// A device that has never synchronized does not know the exclusions yet.
+		// Its first reconciliation scans once it has them.
+		if (this.state.data.initialized) {
+			await this.changes.scan();
+		}
 	}
 
 	async prepare(): Promise<Snapshot> {
