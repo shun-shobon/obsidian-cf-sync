@@ -1,47 +1,20 @@
 import { digest } from "@cf-sync/protocol";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { SyncEngine } from "../src/sync/usecase/sync-engine";
 import { Store } from "./helpers/memory-store";
+import { useClients } from "./helpers/sync-client";
 import { Server } from "./helpers/sync-server";
 import { Vault } from "./helpers/sync-vault";
 
 const encode = (text: string) => new TextEncoder().encode(text);
-const engines: SyncEngine[] = [];
-
-afterEach(async () => {
-	for (const engine of engines.splice(0)) {
-		await engine.dispose();
-	}
-});
-
-function client(server: Server, vault: Vault, store = new Store()) {
-	const engine = new SyncEngine({
-		deviceId: crypto.randomUUID(),
-		deviceName: "Test device",
-		vault,
-		api: server.api,
-		store,
-		onStatus() {},
-		onConflict() {},
-		confirmInitial: async () => true,
-	});
-	engines.push(engine);
-
-	return engine;
-}
-
-async function stop(engine: SyncEngine) {
-	engines.splice(engines.indexOf(engine), 1);
-	await engine.dispose();
-}
+const clients = useClients();
 
 async function started() {
 	const server = new Server();
 	const vault = new Vault();
 	const store = new Store();
 	await vault.write("note.md", encode("base"));
-	const engine = client(server, vault, store);
+	const { engine } = clients.create(server, { vault, store });
 	await engine.start();
 	const remote = [...server.docs.values()][0]!;
 
@@ -191,7 +164,7 @@ describe("documents held by an editor", () => {
 		const vault = new Vault();
 		await vault.write("first.md", encode("first"));
 		await vault.write("second.md", encode("second"));
-		const engine = client(server, vault);
+		const { engine } = clients.create(server, { vault });
 		await engine.start();
 		const doc = (await engine.ensureDoc("second.md", () => true))!;
 		const second = [...server.docs.values()].find(({ file }) => file.path === "second.md")!;
@@ -222,12 +195,11 @@ describe("documents held by an editor", () => {
 			expect(remote.doc.getText("content").toString()).toBe("base unsaved");
 			expect(store.state!.pending).toHaveLength(0);
 		});
-		await stop(engine);
+		await clients.stop(engine);
 
 		expect(vault.text("note.md")).toBe("base");
 
-		const next = client(server, vault, store);
-		await next.start();
+		await clients.create(server, { vault, store }).engine.start();
 
 		expect(vault.text("note.md")).toBe("base unsaved");
 		expect(remote.doc.getText("content").toString()).toBe("base unsaved");
