@@ -323,7 +323,9 @@ export class ReceiveFile {
 
 		const doc = content.borrowed?.doc;
 		if (doc && fetched.content.kind === "text") {
-			Y.applyUpdate(doc, toUint8Array(fetched.content.update), "remote");
+			const update = toUint8Array(fetched.content.update);
+			Y.applyUpdate(doc, update, "remote");
+			this.documents.markReceived(doc, update);
 		}
 
 		Object.assign(local, remote, {

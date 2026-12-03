@@ -70,6 +70,17 @@ export class Documents {
 		this.queuedVectors.set(doc, Y.encodeStateVectorFromUpdate(update));
 	}
 
+	/** Changes that came from the server are not this device's to send, so they count as queued. */
+	markReceived(doc: Y.Doc, update: Uint8Array): void {
+		const queued = Y.decodeStateVector(this.queuedVector(doc));
+		const received = Y.decodeStateVector(Y.encodeStateVectorFromUpdate(update));
+		for (const [client, clock] of received) {
+			queued.set(client, Math.max(queued.get(client) ?? 0, clock));
+		}
+
+		this.queuedVectors.set(doc, Y.encodeStateVector(queued));
+	}
+
 	retain(doc: Y.Doc): void {
 		this.references.set(doc, (this.references.get(doc) ?? 0) + 1);
 	}

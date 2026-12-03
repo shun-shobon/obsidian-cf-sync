@@ -170,6 +170,22 @@ describe("documents held by an editor", () => {
 		});
 	});
 
+	it("removes a remotely deleted file whose editor only showed another device's edit", async () => {
+		const { server, vault, engine, remote } = await started();
+		const doc = (await engine.ensureDoc("note.md", () => true))!;
+		await editRemotely(server, 4, " remote");
+		await engine.syncNow();
+		expect(doc.getText("content").toString()).toBe("base remote");
+		const sent = server.operations.length;
+
+		server.docs.delete(remote.file.id);
+		server.revision++;
+		await engine.syncNow();
+
+		expect(await vault.exists("note.md")).toBe(false);
+		expect(server.operations).toHaveLength(sent);
+	});
+
 	it("keeps text typed while another remotely deleted file is being removed", async () => {
 		const server = new Server();
 		const vault = new Vault();
