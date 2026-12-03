@@ -91,23 +91,36 @@ export class SendPending {
 		return { operation: structuredClone(next.operation), local: next.local };
 	}
 
-	/** Only the oldest operation of each file is eligible, so a file's operations stay in order. */
+	/**
+	 * Only the oldest operation of each file is eligible, so a file's operations stay in order. An operation
+	 * that takes a path also waits for every older move and deletion: until those arrive, the server still
+	 * holds the path they free and would keep the newcomer as a conflict copy.
+	 */
 	private selectNext(lane: Lane): Claimed | undefined {
 		const seen = new Set<string>();
+		let pathBeingFreed = false;
+
 		for (const operation of this.state.data.pending) {
-			if (seen.has(operation.fileId)) {
-				continue;
-			}
+			const oldest = !seen.has(operation.fileId);
 			seen.add(operation.fileId);
-			if (laneOf(operation) !== lane) {
+
+			const waitsForPath = pathBeingFreed && takesPath(operation);
+			const eligible = oldest && !waitsForPath && laneOf(operation) === lane;
+			if (!eligible && !freesPath(operation)) {
 				continue;
 			}
+
+			// An operation under an exclusion is not sent, so nothing waits for it either.
 			const local = this.state.data.files.find((file) => file.id === operation.fileId);
 			if (local && isExcluded(local.path, this.state.data.exclusions)) {
 				continue;
 			}
 
-			return { operation, local };
+			if (eligible) {
+				return { operation, local };
+			}
+
+			pathBeingFreed = true;
 		}
 
 		return undefined;
@@ -240,6 +253,14 @@ function conflictMessage(result: OperationResult): string {
 	};
 
 	return reasons[result.conflictReason];
+}
+
+function takesPath(operation: Operation): boolean {
+	return operation.type === "create" || operation.type === "move";
+}
+
+function freesPath(operation: Operation): boolean {
+	return operation.type === "move" || operation.type === "delete";
 }
 
 function laneOf(operation: Operation): Lane {
