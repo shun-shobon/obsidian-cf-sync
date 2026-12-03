@@ -46,13 +46,21 @@ export function isDeleting(state: LocalState, fileId: string): boolean {
 	return state.pending.some((op) => op.fileId === fileId && op.type === "delete");
 }
 
-/** True while the server cannot know the file: it has acknowledged nothing, and nothing queued for the file was sent. */
-export function isUnsent(state: LocalState, file: LocalFile): boolean {
-	if (file.revision > 0) {
-		return false;
-	}
+/** The files with an operation that was sent and not answered, so the server may or may not have it. */
+export function filesInFlight(state: LocalState): Set<string> {
+	const attempted = new Set(state.attempted);
+	const sent = state.pending.filter((op) => attempted.has(op.opId));
 
-	return !state.pending.some((op) => op.fileId === file.id && state.attempted.includes(op.opId));
+	return new Set(sent.map((op) => op.fileId));
+}
+
+/** True while the server cannot know the file: it has acknowledged nothing, and nothing queued for the file was sent. */
+export function isUnsent(
+	state: LocalState,
+	file: LocalFile,
+	inFlight = filesInFlight(state),
+): boolean {
+	return file.revision === 0 && !inFlight.has(file.id);
 }
 
 /** Takes the file's operations out of the queue. The caller releases the attachments they stored. */

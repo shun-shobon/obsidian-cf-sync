@@ -4,6 +4,7 @@ import type { FileRecord, Snapshot } from "@cf-sync/protocol";
 import type { LocalFile } from "../domain/sync-state";
 import type { VaultPort } from "../ports/vault-port";
 import type { Documents } from "../service/documents";
+import { filesInFlight, isUnsent } from "../service/pending-operations";
 import { adoptReceived } from "../service/snapshot-state";
 import type { SyncState } from "../service/sync-state";
 import type { LocalChanges } from "./local-changes";
@@ -16,7 +17,7 @@ interface IdenticalFile {
 	remote: FileRecord;
 }
 
-interface InitialPlan {
+interface UnsentMatches {
 	collisions: string[];
 	identical: IdenticalFile[];
 }
@@ -35,31 +36,27 @@ export class ReconcileVault {
 	) {}
 
 	/**
+	 * Runs before anything is sent: applies the exclusions, then settles which of the files the server has
+	 * never received are files it already has. Sent first, those would become conflict copies of themselves.
+	 *
 	 * The confirmation and downloads run outside the state queue so editors and captures keep working,
 	 * which means every queued step must recheck what it planned against the current state.
 	 * Returns false when the user declines to keep both versions of the colliding files.
 	 */
-	async initialize(snapshot: Snapshot, signal?: AbortSignal): Promise<boolean> {
-		const plan = await this.serialize(() => this.planInitial(snapshot), signal);
-		if (!plan) {
-			return true;
-		}
-
-		if (!(await this.confirmCollisions(plan.collisions))) {
+	async prepare(snapshot: Snapshot, signal?: AbortSignal): Promise<boolean> {
+		const matches = await this.serialize(() => this.matchUnsent(snapshot), signal);
+		if (!(await this.confirmCollisions(matches.collisions))) {
 			return false;
 		}
 
-		for (const identical of plan.identical) {
+		for (const identical of matches.identical) {
 			const fetched = await this.receive.fetch(identical.remote.id);
 			await this.serialize(() => this.adoptIdentical(identical, fetched), signal);
 		}
 
-		return await this.serialize(async () => {
-			this.state.data.initialized = true;
-			await this.state.persist();
+		await this.serialize(() => this.markInitialized(), signal);
 
-			return true;
-		}, signal);
+		return true;
 	}
 
 	async run(snapshot: Snapshot, signal?: AbortSignal): Promise<void> {
@@ -126,34 +123,49 @@ export class ReconcileVault {
 		}
 	}
 
-	private async planInitial(snapshot: Snapshot): Promise<InitialPlan | undefined> {
+	private async matchUnsent(snapshot: Snapshot): Promise<UnsentMatches> {
 		const first = !this.state.data.initialized;
 		await this.applyExclusions(snapshot.exclusions, first);
-		if (!first) {
-			return undefined;
-		}
 
 		const remoteByPath = new Map(snapshot.files.map((file) => [file.path, file]));
-		const plan: InitialPlan = { collisions: [], identical: [] };
+		const knownIds = new Set(this.state.data.files.map((file) => file.id));
+		const inFlight = filesInFlight(this.state.data);
+		const matches: UnsentMatches = { collisions: [], identical: [] };
+
 		for (const local of this.state.liveFiles()) {
 			const remote = remoteByPath.get(local.path);
-			// A file adopted by an interrupted earlier attempt already has the remote identity.
-			if (!remote || remote.id === local.id) {
+			// A server file this device already tracks was deleted or moved away here; the new file is not it.
+			if (!remote || knownIds.has(remote.id)) {
+				continue;
+			}
+
+			if (!isUnsent(this.state.data, local, inFlight)) {
 				continue;
 			}
 
 			if (remote.digest === local.digest) {
-				plan.identical.push({ localId: local.id, remote });
-			} else {
-				plan.collisions.push(local.path);
+				matches.identical.push({ localId: local.id, remote });
+			} else if (first) {
+				// Asked only for a vault that is connected with files in it. Afterwards the server
+				// keeps both versions without asking, as for any two files created at one path.
+				matches.collisions.push(local.path);
 			}
 		}
 
-		return plan;
+		return matches;
+	}
+
+	private async markInitialized(): Promise<void> {
+		if (this.state.data.initialized) {
+			return;
+		}
+
+		this.state.data.initialized = true;
+		await this.state.persist();
 	}
 
 	private async confirmCollisions(paths: string[]): Promise<boolean> {
-		// A reconnect while the dialog is open restarts initialization, which must not ask again.
+		// A reconnect while the dialog is open starts over, which must not ask again.
 		const unconfirmed = paths.filter((path) => !this.confirmedPaths.has(path));
 		if (unconfirmed.length === 0) {
 			return true;
@@ -170,12 +182,8 @@ export class ReconcileVault {
 	}
 
 	private async adoptIdentical(identical: IdenticalFile, fetched: FetchedFile): Promise<void> {
-		if (this.state.data.initialized) {
-			return;
-		}
-
 		const local = this.state.fileAt(identical.remote.path);
-		// A local file changed since planning is kept as a local change and preserved as a separate copy.
+		// A local file changed or sent since planning keeps its identity and is preserved as a separate copy.
 		if (
 			local?.id !== identical.localId ||
 			!(await this.isStillIdentical(local, identical.remote))
@@ -188,7 +196,7 @@ export class ReconcileVault {
 	}
 
 	private async isStillIdentical(local: LocalFile, remote: FileRecord): Promise<boolean> {
-		if (local.digest !== remote.digest) {
+		if (local.digest !== remote.digest || !isUnsent(this.state.data, local)) {
 			return false;
 		}
 

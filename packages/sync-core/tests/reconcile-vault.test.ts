@@ -3,6 +3,8 @@ import type { ServerMessage } from "@cf-sync/protocol";
 import { describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 
+import { SyncOnce } from "../src/sync/usecase/sync-once";
+import { Store } from "./helpers/memory-store";
 import { useClients } from "./helpers/sync-client";
 import { Server } from "./helpers/sync-server";
 import { Vault } from "./helpers/sync-vault";
@@ -141,6 +143,50 @@ describe("shared exclusions", () => {
 		await engine.syncNow();
 
 		expect(remotePaths(server)).toEqual(["skip/new.md"]);
+	});
+
+	it("adopts a file identical to the server's when its exclusion is lifted", async () => {
+		const server = new Server();
+		const other = new Vault();
+		await other.write("archive/note.md", encode("same"));
+		await new SyncOnce({ vault: other, store: new Store(), api: server.api }).run();
+		server.exclusions = ["archive"];
+		server.revision++;
+		const vault = new Vault();
+		await vault.write("archive/note.md", encode("same"));
+		const { engine, store } = clients.create(server, { vault });
+		await engine.start();
+
+		server.exclusions = [];
+		server.revision++;
+		await engine.syncNow();
+
+		expect(server.docs.size).toBe(1);
+		expect(store.state!.files.map((file) => file.id)).toEqual([...server.docs.keys()]);
+		expect(store.state!.pending).toEqual([]);
+	});
+
+	it("recognizes a file it created before the exclusion when the response was lost", async () => {
+		const server = new Server();
+		const { engine, vault, store, statuses } = clients.create(server);
+		await engine.start();
+		server.failAfterSave = true;
+		await vault.write("archive/note.md", encode("text"));
+		await engine.capture("archive/note.md");
+		await vi.waitFor(() => expect(statuses.at(-1)?.phase).toBe("offline"));
+		engine.pause();
+
+		server.exclusions = ["archive"];
+		server.revision++;
+		await engine.resume();
+		server.exclusions = [];
+		server.revision++;
+		await engine.syncNow();
+
+		expect(server.docs.size).toBe(1);
+		expect(store.state!.files.map((file) => file.id)).toEqual([...server.docs.keys()]);
+		expect(store.state!.pending).toEqual([]);
+		expect(store.state!.attempted).toEqual([]);
 	});
 
 	it("leaves files under an exclusion unread on a first connection", async () => {

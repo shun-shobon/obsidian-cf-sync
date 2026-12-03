@@ -168,7 +168,7 @@ export class SyncEngine {
 		await step(() => this.presence.connect());
 
 		const initial = await this.options.api.snapshot();
-		const confirmed = await this.session.reconcile.initialize(initial, signal);
+		const confirmed = await this.session.reconcile.prepare(initial, signal);
 		if (!confirmed) {
 			await step(() => this.pause());
 
