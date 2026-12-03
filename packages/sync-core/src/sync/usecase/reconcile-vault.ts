@@ -93,9 +93,35 @@ export class ReconcileVault {
 		}
 	}
 
+	/**
+	 * The server refuses every change to a file whose path there is excluded. A file this device moved out
+	 * of the exclusion before it knew of it therefore starts over as a new file, like any file leaving one.
+	 */
+	private async restartMovedOutOfExclusion(snapshot: Snapshot): Promise<void> {
+		const localById = new Map(this.state.data.files.map((file) => [file.id, file]));
+
+		for (const remote of snapshot.files) {
+			const local = localById.get(remote.id);
+			if (!local || !isExcluded(remote.path, snapshot.exclusions)) {
+				continue;
+			}
+
+			if (isExcluded(local.path, snapshot.exclusions)) {
+				continue;
+			}
+
+			const live = this.state.isLive(local);
+			await this.changes.forget(local);
+			if (live) {
+				await this.changes.capture(local.path);
+			}
+		}
+	}
+
 	private async matchUnsent(snapshot: Snapshot): Promise<UnsentMatches> {
 		const first = !this.state.data.initialized;
 		await this.applyExclusions(snapshot.exclusions, first);
+		await this.restartMovedOutOfExclusion(snapshot);
 
 		const remoteByPath = new Map(snapshot.files.map((file) => [file.path, file]));
 		const knownIds = new Set(this.state.data.files.map((file) => file.id));
