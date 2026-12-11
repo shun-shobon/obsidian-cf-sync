@@ -25,3 +25,17 @@ export const jaErrors = {
 	documentDeleted: "対象ファイルは削除されています",
 	apiFailed: "同期 API エラー ({{status}})",
 } as const satisfies Record<keyof typeof enErrors, string>;
+
+export const koErrors = {
+	websocketDisconnected: "WebSocket 연결이 끊어졌습니다.",
+	missingAttachment: "전송 대기 중인 첨부 파일 데이터가 없습니다.",
+	missingIncoming: "수신 중인 파일 데이터가 없습니다.",
+	recoveryChanged: "복구 중 파일 내용이 변경되었습니다. 다시 시도합니다.",
+	websocketTimeout: "WebSocket 연결 시간이 초과되었습니다.",
+	missingCrdt: "충돌하는 노트의 로컬 CRDT 상태가 없습니다.",
+	syncFailed: "동기화에 실패했습니다.",
+	serverUnavailable: "동기화 서버에 연결할 수 없습니다.",
+	accessDenied: "인증 또는 기기 권한을 확인하십시오.",
+	documentDeleted: "요청한 파일은 삭제되었습니다.",
+	apiFailed: "동기화 API 오류 ({{status}})",
+} as const satisfies Record<keyof typeof enErrors, string>;

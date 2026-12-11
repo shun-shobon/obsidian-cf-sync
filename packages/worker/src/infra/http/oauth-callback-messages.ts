@@ -17,7 +17,13 @@ const ja = {
 	openObsidian: "Obsidian を開いてログインを完了する",
 } satisfies Record<keyof typeof en, string>;
 
-const resources = { en: { callback: en }, ja: { callback: ja } };
+const ko = {
+	invalidCallback: "유효하지 않은 OAuth 콜백",
+	heading: "Obsidian으로 돌아가기",
+	openObsidian: "Obsidian을 열어서 로그인 마치기",
+} satisfies Record<keyof typeof en, string>;
+
+const resources = { en: { callback: en }, ja: { callback: ja }, ko: { callback: ko } };
 
 type Locale = keyof typeof resources;
 

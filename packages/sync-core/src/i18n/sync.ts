@@ -18,3 +18,13 @@ export const jaSync = {
 	interruptedRecovered: "中断中に変更された内容を復旧コピーへ保護しました",
 	conflictReceived: "競合ファイルを同期しました",
 } as const satisfies Record<keyof typeof enSync, string>;
+
+export const koSync = {
+	moveRejected: "이동할 수 없습니다: 경로가 변경되었거나 대상 위치가 사용 중입니다.",
+	editPreserved: "동시에 편집된 내용을 삭제 전에 보존했습니다.",
+	contentPreserved: "동시에 변경된 내용을 충돌 사본으로 보존했습니다.",
+	conflictPreserved: "충돌한 내용을 다른 이름으로 보존했습니다.",
+	deletedRecovered: "삭제와 충돌한 수신 내용을 복구 사본으로 보존했습니다.",
+	interruptedRecovered: "중단된 동안 변경된 내용을 복구 사본으로 보존했습니다.",
+	conflictReceived: "충돌 파일을 동기화했습니다.",
+} as const satisfies Record<keyof typeof enSync, string>;

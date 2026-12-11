@@ -1,4 +1,8 @@
-import { enErrors as enSyncErrors, jaErrors as jaSyncErrors } from "@cf-sync/sync-core/i18n/errors";
+import {
+	enErrors as enSyncErrors,
+	jaErrors as jaSyncErrors,
+	koErrors as koSyncErrors,
+} from "@cf-sync/sync-core/i18n/errors";
 
 export const enErrors = {
 	serverOrigin: "Enter an HTTPS server URL without a path.",
@@ -54,4 +58,32 @@ export const jaErrors = {
 	fileMissing: "ファイルが見つかりません: {{path}}",
 	folderCollision: "フォルダーとファイルが衝突しています: {{path}}",
 	notFile: "ファイルではありません: {{path}}",
+} as const satisfies Record<keyof typeof enErrors, string>;
+
+export const koErrors = {
+	serverOrigin: "경로 없이 HTTPS 서버 URL을 입력하십시오.",
+	websocketDisconnected: koSyncErrors.websocketDisconnected,
+	websocketTimeout: koSyncErrors.websocketTimeout,
+	websocketRejected: "동기화 메시지가 거부되었습니다: {{reason}}",
+	invalidConnectionUrl: "연결 URL이 올바르지 않습니다.",
+	websocketFailed: "WebSocket에 연결할 수 없습니다.",
+	websocketClosed: "WebSocket 연결이 닫혔습니다.",
+	storageFailed: "동기화 데이터에 접근할 수 없습니다.",
+	storageAborted: "동기화 데이터 저장이 중단되었습니다.",
+	loginExpired: "로그인 요청이 유효하지 않거나 만료되었습니다.",
+	loginDenied: "로그인이 거부되었습니다.",
+	loginRequired: "로그인이 필요합니다.",
+	startLogin: "먼저 로그인을 시작하십시오.",
+	authUnavailable: "인증 서버에 연결할 수 없습니다.",
+	loginChanged: "로그인 상태가 변경되었습니다.",
+	sessionExpired: "세션이 만료되었습니다. 다시 로그인하십시오.",
+	missingRefreshToken: "서버가 리프레시 토큰을 발급하지 않았습니다.",
+	missingChallenge: "Access 응답에 WWW-Authenticate가 없습니다.",
+	missingBearerMetadata: "Access Bearer 인증 메타데이터를 가져올 수 없습니다.",
+	providerFailed: "인증 설정을 가져올 수 없습니다 ({{status}}).",
+	tokenFailed: "토큰을 발급받을 수 없습니다 ({{status}}).",
+	expectedUnauthorized: "보호된 API가 401을 반환하지 않았습니다 ({{status}}).",
+	fileMissing: "파일을 찾을 수 없습니다: {{path}}",
+	folderCollision: "폴더와 파일이 충돌합니다: {{path}}",
+	notFile: "파일이 아닙니다: {{path}}",
 } as const satisfies Record<keyof typeof enErrors, string>;
