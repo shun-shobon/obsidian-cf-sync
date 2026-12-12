@@ -34,7 +34,6 @@ it("rejects a failed database open with an Error that preserves the cause", asyn
 		request.addEventListener("error", () => reject(new Error("Test database setup failed")));
 	});
 	const store = new IndexedDbStore(name);
-	// Opening version 1 must fail when the database already uses version 2.
 	const failure: unknown = await store.load().catch((error: unknown) => error);
 	expect(failure).toBeInstanceOf(Error);
 	expect(failure).toMatchObject({ cause: { name: "VersionError" } });
@@ -44,7 +43,6 @@ it("rejects an explicit transaction abort even when IndexedDB supplies no error"
 	const store = new IndexedDbStore(crypto.randomUUID());
 	stores.push(store);
 	await store.put("note", new Uint8Array([1]));
-	// The original method is applied to the database supplied by the spy.
 	// oxlint-disable-next-line typescript/unbound-method
 	const transaction = IDBDatabase.prototype.transaction;
 	vi.spyOn(IDBDatabase.prototype, "transaction").mockImplementation(function (

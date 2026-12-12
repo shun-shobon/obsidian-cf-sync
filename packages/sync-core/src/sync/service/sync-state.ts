@@ -41,10 +41,7 @@ export class SyncState {
 		await this.persist();
 	}
 
-	/**
-	 * The files that exist locally. A file whose deletion waits in the queue has left its path: its record
-	 * stays only until the server accepts the deletion, and whatever appears at the path is another file.
-	 */
+	// A file whose deletion is still queued keeps its record until the server accepts it, but no longer owns its path.
 	liveFiles(): LocalFile[] {
 		const deletions = this.data.pending.filter((operation) => operation.type === "delete");
 		const deleting = new Set(deletions.map((operation) => operation.fileId));

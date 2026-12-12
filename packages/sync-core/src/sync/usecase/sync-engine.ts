@@ -16,10 +16,6 @@ import type { SendPending } from "./send-pending";
 import type { SyncOptions } from "./sync-options";
 import { SyncSession } from "./sync-session";
 
-/**
- * `starting` → `connecting` → `ready` leads to a working connection. `offline` reconnects by itself,
- * `error` and `paused` wait for the user, and `disposed` is final.
- */
 type Lifecycle =
 	| { phase: "starting" | "connecting" | "ready" | "paused" | "disposed" }
 	| { phase: "offline" | "error"; error: unknown };
@@ -72,7 +68,6 @@ export class SyncEngine {
 		return this.session.state;
 	}
 
-	/** Nothing is sent or received in these phases until the user resumes or refreshes. */
 	private get stopped(): boolean {
 		const { phase } = this.lifecycle;
 
@@ -105,7 +100,6 @@ export class SyncEngine {
 		await this.refresh();
 	}
 
-	/** Replaces the connection and rescans the vault for changes whose events never arrived. */
 	async refresh(): Promise<void> {
 		const { phase } = this.lifecycle;
 		if (phase === "paused" || phase === "disposed") {
@@ -116,12 +110,10 @@ export class SyncEngine {
 		await this.rescan();
 	}
 
-	/** Looks for local changes whose events never arrived, then synchronizes. */
 	private async rescan(): Promise<void> {
 		const { signal } = this.connection;
 		try {
 			await this.session.enqueue(async () => {
-				// Overtaken while it waited, this leaves the scan to its successor.
 				if (!signal.aborted) {
 					await this.session.recoverLocalChanges();
 				}
@@ -144,7 +136,6 @@ export class SyncEngine {
 		this.options.store.close();
 	}
 
-	/** Reconciles the whole vault with the server. Calls made while a sync runs on the same connection share it. */
 	syncNow(): Promise<void> {
 		if (this.stopped) {
 			return Promise.resolve();
@@ -169,7 +160,6 @@ export class SyncEngine {
 	}
 
 	private async synchronize(signal: AbortSignal): Promise<void> {
-		// A step is rejected instead of run once the connection has been replaced, which is what ends a superseded sync.
 		const step = <T>(work: () => T | Promise<T>) => this.session.enqueue(work, signal);
 
 		await step(() => this.beginSync());
@@ -275,7 +265,6 @@ export class SyncEngine {
 		this.scheduler.schedule(delay);
 	}
 
-	/** Runs work for the current connection. A failure ends that connection, unless it was replaced first. */
 	private async onConnection(work: (signal: AbortSignal) => void | Promise<void>): Promise<void> {
 		const { signal } = this.connection;
 		try {
@@ -304,7 +293,6 @@ export class SyncEngine {
 		this.reportStatus();
 	}
 
-	/** Every way out of a connection passes here: aborting its signal is what stops the work started on it. */
 	private disconnect(next: Lifecycle): void {
 		this.lifecycle = next;
 		this.scheduler.cancel();
@@ -312,7 +300,6 @@ export class SyncEngine {
 		this.connection.disconnect();
 	}
 
-	/** The reported phase always follows the lifecycle, so work finishing late cannot report a stale one. */
 	private reportStatus(): void {
 		const { lifecycle } = this;
 		switch (lifecycle.phase) {

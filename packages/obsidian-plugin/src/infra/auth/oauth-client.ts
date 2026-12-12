@@ -111,7 +111,6 @@ export class OAuthClient {
 			code_verifier: pending.verifier,
 		});
 
-		// The user logged out or started another login while this one was completing.
 		if (generation !== this.generation) {
 			throw new Error(t(($) => $.errors.loginChanged));
 		}
@@ -179,7 +178,6 @@ export class OAuthClient {
 		await this.save();
 	}
 
-	/** Resolves to `undefined` when the server rejects the grant. */
 	private async requestTokens(grant: Record<string, string>): Promise<TokenResponse | undefined> {
 		const registration = this.state.registration;
 

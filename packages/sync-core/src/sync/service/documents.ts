@@ -7,7 +7,6 @@ import type { StoredData, SyncStore } from "../ports/sync-store";
 
 export interface BorrowedDoc {
 	doc: Y.Doc;
-	/** Closes the document only if `borrow` opened it, leaving editor-held documents open. */
 	release(): void;
 }
 
@@ -126,7 +125,6 @@ export class Documents {
 		this.docs.delete(id);
 	}
 
-	/** Drops the stored state as well, for a file that no longer exists. */
 	async discard(id: string): Promise<void> {
 		this.remove(id);
 		await this.store.delete(documentKey(id));

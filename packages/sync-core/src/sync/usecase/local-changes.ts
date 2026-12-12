@@ -91,7 +91,6 @@ export class LocalChanges {
 		}
 
 		v.parse(pathSchema, path);
-		// The rename has replaced the file that was at the destination.
 		const replaced = this.state.fileAt(path);
 		if (replaced && replaced !== file) {
 			await this.delete(path, replaced);
@@ -115,7 +114,6 @@ export class LocalChanges {
 			return;
 		}
 
-		// The server has never heard of the file, so there is nothing to delete there.
 		if (isUnsent(this.state.data, file)) {
 			await this.forget(file);
 			this.onQueued();
@@ -133,7 +131,6 @@ export class LocalChanges {
 		this.onQueued();
 	}
 
-	/** Forgets a file together with what was queued and stored to send it. */
 	async forget(file: LocalFile): Promise<void> {
 		const withdrawn = withdrawOperations(this.state.data, file.id);
 		this.state.forgetFile(file.id);

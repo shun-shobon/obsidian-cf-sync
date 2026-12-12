@@ -39,7 +39,6 @@ async function localVault(files: Record<string, string>) {
 	return vault;
 }
 
-/** Holds the first document download until released. */
 function gatedDownload(server: Server) {
 	const started = deferred();
 	const gate = deferred();

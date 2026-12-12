@@ -14,7 +14,6 @@ interface ClientOptions {
 	confirmInitial?: (paths: string[]) => Promise<boolean>;
 }
 
-/** Creates engines for a test file and disposes the ones still running after each test. */
 export function useClients() {
 	const engines = new Set<SyncEngine>();
 
@@ -46,7 +45,6 @@ export function useClients() {
 			return { engine, vault, store, statuses };
 		},
 
-		/** Ends an engine within a test, as when the application quits. */
 		async stop(engine: SyncEngine) {
 			engines.delete(engine);
 			await engine.dispose();

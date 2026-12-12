@@ -53,10 +53,7 @@ export class SendPending {
 		return this.state.data.pending.map((operation) => operation.opId).join(",");
 	}
 
-	/**
-	 * A lane sends one operation at a time, whoever asks. A transfer left behind by a replaced connection
-	 * therefore settles before its operation is retried, and its failure stays with the caller that started it.
-	 */
+	// Shared by every caller, so a transfer left by a replaced connection settles before its operation is retried.
 	private drainLane(lane: Lane, signal?: AbortSignal): Promise<void> {
 		const drained = this.lanes[lane].then(() => this.sendAll(lane, signal));
 		this.lanes[lane] = drained.catch(() => {});
@@ -126,7 +123,6 @@ export class SendPending {
 	}
 
 	private async send(operation: Operation, signal?: AbortSignal): Promise<void> {
-		// Network and attachment transfers never hold the local state queue.
 		await this.uploadContent(operation, signal);
 		// An upload can outlive its connection, which must not send the operation any more.
 		signal?.throwIfAborted();
@@ -202,7 +198,6 @@ export class SendPending {
 		result: OperationResult,
 		file: FileRecord,
 	): Promise<StoredData | undefined> {
-		// Keep local content and path until the entire outbox has drained.
 		rebasePending(this.state.data.pending, local, operation, result, file);
 		local.revision = file.revision;
 		local.pathRevision = file.pathRevision;

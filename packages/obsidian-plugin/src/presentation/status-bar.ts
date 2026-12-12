@@ -59,7 +59,6 @@ export class SyncStatusBar {
 		this.cancelDelayedSwitch();
 	}
 
-	/** Every edit enters and leaves the syncing phase within moments, so both directions wait until the phase lasts. */
 	private switchesOnEveryEdit(next: IconName): boolean {
 		const startsSyncing = next === ICONS.syncing;
 		const finishesSyncing = this.icon === ICONS.syncing && next === ICONS.synced;

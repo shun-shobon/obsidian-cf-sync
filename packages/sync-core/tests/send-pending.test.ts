@@ -18,7 +18,6 @@ function deferred() {
 	return { promise, resolve };
 }
 
-/** Holds the read of a stored attachment until released. */
 class SlowStore extends Store {
 	reading = deferred();
 	release = deferred();

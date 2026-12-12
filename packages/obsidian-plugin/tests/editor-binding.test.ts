@@ -18,7 +18,6 @@ vi.mock("obsidian", async () => {
 	};
 });
 
-/** A pane showing note.md whose dispatch can be made to fail. */
 function openPane() {
 	const doc = new Y.Doc();
 	const dispatch = vi.fn();

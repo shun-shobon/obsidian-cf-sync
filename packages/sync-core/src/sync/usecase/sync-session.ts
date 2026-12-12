@@ -20,7 +20,6 @@ export interface SyncSessionHooks {
 	confirmInitial: (paths: string[]) => Promise<boolean>;
 }
 
-/** Hooks for a single HTTP run, which has no editor and reports failures from `run()` itself. */
 export function batchHooks(conflicts: FileRecord[]): SyncSessionHooks {
 	return {
 		onStatus: () => {},
@@ -77,10 +76,7 @@ export class SyncSession {
 		);
 	}
 
-	/**
-	 * Runs changes to the local state one at a time. Work whose `signal` aborts while it waits is rejected
-	 * instead of started; work that has started always finishes, so a disk write is never abandoned halfway.
-	 */
+	// Aborting rejects only work that has not started, so a disk write is never abandoned halfway.
 	readonly enqueue = <T>(work: () => T | Promise<T>, signal?: AbortSignal): Promise<T> => {
 		const result = this.serial.then(() => {
 			signal?.throwIfAborted();

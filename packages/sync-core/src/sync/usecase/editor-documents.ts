@@ -5,7 +5,6 @@ import type { LocalFile } from "../domain/sync-state";
 import type { Presence } from "../service/presence";
 import type { SyncSession } from "./sync-session";
 
-/** The documents that editors edit directly, and the cursors of other devices shown in them. */
 export class EditorDocuments {
 	constructor(
 		private readonly session: SyncSession,
@@ -77,7 +76,6 @@ export class EditorDocuments {
 		this.presence.setSelection(owner, doc, anchor, head);
 	}
 
-	/** Stops sharing cursors in documents whose files the latest exclusions no longer synchronize. */
 	forgetExcluded(): void {
 		const { documents, state } = this.session;
 

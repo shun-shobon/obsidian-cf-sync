@@ -8,7 +8,6 @@ type ActionDef<T extends ArgsDef> = Omit<CommandDef<T>, "args" | "run"> & {
 	run: (context: CommandContext<T>) => Promise<void>;
 };
 
-/** Defines a command that reports a failure as its message and exit code 1. */
 export function defineAction<const T extends ArgsDef>(context: CliContext, command: ActionDef<T>) {
 	return defineCommand({
 		...command,

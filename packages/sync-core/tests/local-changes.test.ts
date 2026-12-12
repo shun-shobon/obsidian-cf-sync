@@ -34,7 +34,6 @@ function remoteNote(server: Server, path: string) {
 	return [...server.docs.values()].find(({ file }) => file.path === path)!;
 }
 
-/** Another device deletes the note while this one is not connected. */
 function deleteRemotely(server: Server, id: string) {
 	server.docs.delete(id);
 	server.revision++;

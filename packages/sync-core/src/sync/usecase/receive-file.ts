@@ -55,7 +55,6 @@ export class ReceiveFile {
 		return await this.fetch(message.fileId, signal);
 	}
 
-	/** Returns false when the change is left to the next reconciliation instead. */
 	async applyChange(message: ChangeNotification, fetched: FetchedFile): Promise<boolean> {
 		// Before initial reconciliation the remote path may still belong to an unmatched local file.
 		if (!this.state.data.initialized || this.hasConflictingOperation(message)) {
@@ -136,7 +135,6 @@ export class ReceiveFile {
 		return true;
 	}
 
-	/** Only text edits merge with an incoming text change; any other unsent operation on the file has to be acknowledged first. */
 	private hasConflictingOperation(message: ChangeNotification): boolean {
 		return this.state.data.pending.some(
 			(operation) =>
@@ -193,7 +191,6 @@ export class ReceiveFile {
 		return true;
 	}
 
-	/** A file that appeared at the destination of a move is a local change the move must not overwrite. */
 	private async captureDestination(local: LocalFile, remote: FileRecord): Promise<boolean> {
 		if (local.path === remote.path || this.state.fileAt(remote.path)) {
 			return false;
@@ -237,10 +234,6 @@ export class ReceiveFile {
 		return { bytes, digest: await digest(bytes), update, borrowed };
 	}
 
-	/**
-	 * Moves another file out of the remote path and this file into it.
-	 * Returns what the path holds afterwards, which is what the write may replace.
-	 */
 	private async preparePath(
 		local: LocalFile,
 		remote: FileRecord,

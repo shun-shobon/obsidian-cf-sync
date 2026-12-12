@@ -26,7 +26,6 @@ export class SyncConnection {
 		private readonly onClose: (error: Error) => void,
 	) {}
 
-	/** Aborts when `disconnect` ends the connection it was read from; the next connection gets a new signal. */
 	get signal(): AbortSignal {
 		return this.lifetime.signal;
 	}
@@ -67,7 +66,6 @@ export class SyncConnection {
 		socket?.close();
 	}
 
-	/** Opens the socket for the connection `signal` was read from, unless `disconnect` has already ended that one. */
 	async connect(signal: AbortSignal): Promise<void> {
 		signal.throwIfAborted();
 		if (this.socket) {

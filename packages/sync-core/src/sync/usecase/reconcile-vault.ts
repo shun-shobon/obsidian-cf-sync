@@ -35,14 +35,8 @@ export class ReconcileVault {
 		private readonly confirmInitial: (paths: string[]) => Promise<boolean>,
 	) {}
 
-	/**
-	 * Runs before anything is sent: applies the exclusions, then settles which of the files the server has
-	 * never received are files it already has. Sent first, those would become conflict copies of themselves.
-	 *
-	 * The confirmation and downloads run outside the state queue so editors and captures keep working,
-	 * which means every queued step must recheck what it planned against the current state.
-	 * Returns false when the user declines to keep both versions of the colliding files.
-	 */
+	// Runs before sending: unsent files the server already has would otherwise become conflict copies of themselves.
+	// The confirmation and downloads run outside the state queue, so each queued step rechecks the current state.
 	async prepare(snapshot: Snapshot, signal?: AbortSignal): Promise<boolean> {
 		const matches = await this.serialize(() => this.matchUnsent(snapshot), signal);
 		if (!(await this.confirmCollisions(matches.collisions))) {
@@ -59,7 +53,6 @@ export class ReconcileVault {
 		return true;
 	}
 
-	/** Runs after everything was sent: brings the local files to the state the server reports. */
 	async run(snapshot: Snapshot, signal?: AbortSignal): Promise<void> {
 		await this.serialize(() => this.applyExclusions(snapshot.exclusions), signal);
 
@@ -206,7 +199,6 @@ export class ReconcileVault {
 		await this.state.persist();
 	}
 
-	/** Returns the files that could not be applied. */
 	private async receiveFiles(
 		files: FileRecord[],
 		snapshot: Snapshot,
@@ -289,7 +281,6 @@ export class ReconcileVault {
 		await this.documents.discard(local.id);
 	}
 
-	/** Text typed while this step ran, or waited for its turn, has not reached the queue yet. */
 	private async captureEditorChange(local: LocalFile): Promise<boolean> {
 		await this.changes.editorChanged(local, this.documents.get(local.id)!);
 

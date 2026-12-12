@@ -24,7 +24,6 @@ function createBar() {
 	return new SyncStatusBar(element as unknown as HTMLElement);
 }
 
-/** Starts from the synced icon, so each test sees only the icon changes it causes. */
 function syncedBar() {
 	const bar = createBar();
 	bar.update("synced", "Saved to R2 / Pending 0");

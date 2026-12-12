@@ -46,7 +46,6 @@ export function isDeleting(state: LocalState, fileId: string): boolean {
 	return state.pending.some((op) => op.fileId === fileId && op.type === "delete");
 }
 
-/** The files with an operation that was sent and not answered, so the server may or may not have it. */
 export function filesInFlight(state: LocalState): Set<string> {
 	const attempted = new Set(state.attempted);
 	const sent = state.pending.filter((op) => attempted.has(op.opId));
@@ -63,7 +62,6 @@ export function isUnsent(
 	return file.revision === 0 && !inFlight.has(file.id);
 }
 
-/** Takes the file's operations out of the queue. The caller releases the attachments they stored. */
 export function withdrawOperations(state: LocalState, fileId: string): Operation[] {
 	const withdrawn = state.pending.filter((op) => op.fileId === fileId);
 	for (const operation of withdrawn) {
@@ -78,7 +76,6 @@ export function dequeue(state: LocalState, opId: string): void {
 	state.attempted = state.attempted.filter((attempted) => attempted !== opId);
 }
 
-/** The attachment an operation sends. Its bytes stay in the local store until the operation leaves the queue. */
 export function attachmentOf(operation: Operation): BlobRef | undefined {
 	if ("content" in operation && operation.content.kind === "blob") {
 		return operation.content.blob;

@@ -71,7 +71,6 @@ describe("documents held by an editor", () => {
 	it("applies a remote update to the editor document without writing the file", async () => {
 		const { server, vault, store, engine, remote } = await started();
 		const doc = (await engine.ensureDoc("note.md", () => true))!;
-		// An unsaved editor edit leaves the file behind the document.
 		doc.getText("content").insert(0, "local ");
 		await vi.waitFor(() => {
 			expect(remote.doc.getText("content").toString()).toBe("local base");
