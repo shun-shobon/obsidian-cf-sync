@@ -16,6 +16,7 @@ import { IndexedDbStore } from "../infra/storage/indexed-db-store";
 import { confirmInitial } from "./confirm-initial";
 import { loginInBrowser } from "./login-modal";
 import { statusText } from "./status";
+import type { StatusBarPhase } from "./status-bar";
 
 export class PluginController {
 	engine?: SyncEngine;
@@ -30,7 +31,7 @@ export class PluginController {
 		private readonly app: App,
 		readonly config: Settings,
 		private readonly save: (settings: Settings) => Promise<void>,
-		private readonly displayStatus: (message: string) => void,
+		private readonly displayStatus: (phase: StatusBarPhase, detail: string) => void,
 	) {
 		this.vault = new ObsidianVault(app.vault, app.fileManager);
 	}
@@ -79,7 +80,26 @@ export class PluginController {
 	async logout() {
 		this.engine?.pause();
 		await this.authentication().logout();
-		this.displayStatus(t(($) => $.ui.loginRequired));
+		this.showLoginRequired();
+	}
+
+	private showLoginRequired() {
+		this.displayStatus(
+			"disconnected",
+			t(($) => $.ui.loginRequired),
+		);
+	}
+
+	private showSyncStatus(status: SyncStatus) {
+		const loggedOut = !this.config.auth.tokens;
+
+		// The engine paused by a logout still reports every change it queues.
+		if (loggedOut && status.phase === "paused") {
+			this.showLoginRequired();
+			return;
+		}
+
+		this.displayStatus(status.phase, statusText(status));
 	}
 
 	async changeServer(value: string) {
@@ -161,10 +181,6 @@ export class PluginController {
 	}
 
 	private async startEngine() {
-		if (this.stopped) {
-			return;
-		}
-
 		const hasConnection = Boolean(this.config.server && this.config.vaultId);
 
 		if (!hasConnection) {
@@ -172,6 +188,12 @@ export class PluginController {
 		}
 
 		await this.engine?.dispose();
+
+		// Checked after the wait: an engine created once the plugin has unloaded would never be disposed.
+		if (this.stopped) {
+			return;
+		}
+
 		this.engine = this.createEngine();
 
 		if (this.config.paused) {
@@ -193,7 +215,7 @@ export class PluginController {
 			),
 			onStatus: (status) => {
 				this.status = status;
-				this.displayStatus(statusText(status));
+				this.showSyncStatus(status);
 			},
 			onConflict: (file, message) => {
 				void new Notice(`${message}\n${file.path}`, 10000);
@@ -226,7 +248,7 @@ export class PluginController {
 		}
 
 		void new Notice(`CF Sync: ${message}`, 10000);
-		this.displayStatus(message);
+		this.displayStatus("error", message);
 	}
 
 	dispose() {

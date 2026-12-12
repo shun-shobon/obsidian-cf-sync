@@ -1,5 +1,6 @@
 import { defineCommand } from "citty";
 
+import { requireSubcommandFirst } from "./action";
 import { createConfigCommand } from "./commands/config";
 import { createInitCommand } from "./commands/init";
 import { createSyncCommand } from "./commands/sync";
@@ -8,6 +9,7 @@ import type { CliContext } from "./context";
 
 export function createCommands(context: CliContext) {
 	return defineCommand({
+		setup: requireSubcommandFirst,
 		meta: { name: "obsidian-cf-sync", description: "Synchronize a Vault without Obsidian" },
 		subCommands: {
 			config: createConfigCommand(context),

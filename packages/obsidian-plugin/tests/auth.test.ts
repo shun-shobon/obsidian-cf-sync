@@ -1,6 +1,6 @@
 import { calculatePKCECodeChallenge } from "oauth4webapi";
 import * as v from "valibot";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { authStateSchema, metadataSchema } from "../src/domain/auth-state";
 import type { AuthState } from "../src/domain/auth-state";
@@ -62,11 +62,31 @@ function setup() {
 	return {
 		state,
 		requests,
+		transport,
 		client: new OAuthClient("https://sync.example.com", state, transport, async () => {
 			saves++;
 		}),
 		saves: () => saves,
 	};
+}
+
+function httpResponse(status: number, text: string): HttpResponse {
+	return { status, headers: {}, text, bytes: new ArrayBuffer(0) };
+}
+
+function tokenResponse(tokens: { access_token: string; refresh_token?: string }): string {
+	return JSON.stringify({ ...tokens, expires_in: 900, token_type: "Bearer" });
+}
+
+function loggedInWithExpiredToken(): AuthState {
+	return {
+		registration: { metadata, clientId: "client", resource },
+		tokens: { accessToken: "old", refreshToken: "old-refresh", expiresAt: 0 },
+	};
+}
+
+function pendingLogin(): NonNullable<AuthState["pending"]> {
+	return { state: "login", verifier: "a".repeat(43), createdAt: Date.now() };
 }
 
 describe("Managed OAuth", () => {
@@ -164,6 +184,129 @@ describe("Managed OAuth", () => {
 		});
 		await expect(refresh).rejects.toThrow("変更");
 		expect(state.tokens).toBeUndefined();
+	});
+
+	it("トークンの更新が拒否されたらログアウト状態にするが、進行中のログインは続けられる", async () => {
+		const state = loggedInWithExpiredToken();
+		state.pending = pendingLogin();
+		const client = new OAuthClient(
+			"https://sync.example.com",
+			state,
+			async () => httpResponse(401, ""),
+			async () => {},
+		);
+
+		await expect(client.token()).rejects.toThrow("有効期限");
+
+		expect(state.tokens).toBeUndefined();
+		expect(state.pending).toBeDefined();
+	});
+
+	it("再ログイン後に届いた以前の更新の失敗で、新しいトークンを消さない", async () => {
+		const state = loggedInWithExpiredToken();
+		state.pending = pendingLogin();
+		let rejectRefresh!: () => void;
+		const client = new OAuthClient(
+			"https://sync.example.com",
+			state,
+			async (request) => {
+				const grant = new URLSearchParams(request.body as string).get("grant_type");
+				if (grant !== "refresh_token") {
+					return httpResponse(
+						200,
+						tokenResponse({ access_token: "new", refresh_token: "new-refresh" }),
+					);
+				}
+
+				return await new Promise<HttpResponse>((resolve) => {
+					rejectRefresh = () => resolve(httpResponse(401, ""));
+				});
+			},
+			async () => {},
+		);
+
+		const refresh = client.token();
+		await client.finish({ state: "login", code: "code" });
+		rejectRefresh();
+
+		await expect(refresh).rejects.toThrow("変更");
+		expect(await client.token()).toBe("new");
+	});
+
+	it("再ログインでリフレッシュトークンが発行されなければ、以前のトークンを残して失敗する", async () => {
+		const state = loggedInWithExpiredToken();
+		state.pending = pendingLogin();
+		const client = new OAuthClient(
+			"https://sync.example.com",
+			state,
+			async () => httpResponse(200, tokenResponse({ access_token: "new" })),
+			async () => {},
+		);
+
+		await expect(client.finish({ state: "login", code: "code" })).rejects.toThrow("リフレッシュ");
+
+		expect(state.tokens).toMatchObject({ accessToken: "old", refreshToken: "old-refresh" });
+	});
+
+	it("ログイン済みで再ログインを始めても、進行中の更新を取り消さず、クライアント登録も作り直さない", async () => {
+		const { client, state, requests } = setup();
+		await client.begin();
+		await client.finish({ state: state.pending!.state, code: "code" });
+		state.tokens!.expiresAt = 0;
+
+		const refresh = client.token();
+		await client.begin();
+
+		expect(await refresh).toBe("oauth:secret");
+		const registrations = requests.filter(
+			(request) => request.url === metadata.registration_endpoint,
+		);
+		expect(registrations).toHaveLength(1);
+	});
+
+	it("コールバックの処理中にログアウトしたら、ログイン状態に戻さない", async () => {
+		const { client, state } = setup();
+		await client.begin();
+
+		const finish = client.finish({ state: state.pending!.state, code: "code" });
+		await client.logout();
+
+		await expect(finish).rejects.toThrow("変更");
+		expect(state.tokens).toBeUndefined();
+	});
+
+	it("ログインの準備中にやり直したら、遅れて終わった最初の準備で新しいログインを無効にしない", async () => {
+		const { state, transport } = setup();
+		let registrations = 0;
+		let finishAbandonedRegistration!: () => void;
+		const abandonedRegistration = new Promise<void>((resolve) => {
+			finishAbandonedRegistration = resolve;
+		});
+		const client = new OAuthClient(
+			"https://sync.example.com",
+			state,
+			async (request) => {
+				const isRegistration = request.url === metadata.registration_endpoint;
+				if (!isRegistration || registrations++ > 0) {
+					return await transport(request);
+				}
+
+				await abandonedRegistration;
+
+				return httpResponse(200, JSON.stringify({ client_id: "abandoned" }));
+			},
+			async () => {},
+		);
+
+		const abandoned = client.begin();
+		await vi.waitFor(() => expect(registrations).toBe(1));
+		const url = new URL(await client.begin());
+		finishAbandonedRegistration();
+
+		await expect(abandoned).rejects.toThrow("変更");
+		expect(state.registration?.clientId).toBe("client");
+		await client.finish({ state: url.searchParams.get("state")!, code: "code" });
+		expect(await client.token()).toBe("oauth:secret");
 	});
 });
 

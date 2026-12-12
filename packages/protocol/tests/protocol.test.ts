@@ -31,6 +31,23 @@ describe("portable paths and explicit exclusions", () => {
 		expect(conflictPath("a.b/note.md", "123")).toBe("a.b/note (conflict 123).md");
 		expect(conflictPath("a.b/note", "123")).toBe("a.b/note (conflict 123)");
 	});
+
+	it("keeps the original name in a conflict copy only while the name fits in 255 bytes", () => {
+		const id = crypto.randomUUID();
+		const fitting = "猫".repeat(68);
+		const tooLong = "猫".repeat(69);
+
+		expect(conflictPath(`notes/${fitting}.md`, id)).toBe(`notes/${fitting} (conflict ${id}).md`);
+		expect(conflictPath(`notes/${tooLong}.md`, id)).toBe(`notes/conflict ${id}.md`);
+	});
+
+	it("moves a conflict copy to the vault root when it does not fit beside the original", () => {
+		const id = crypto.randomUUID();
+		const path = "日本語/".repeat(96) + "report.md";
+
+		expect(v.is(pathSchema, path)).toBe(true);
+		expect(conflictPath(path, id)).toBe(`report (conflict ${id}).md`);
+	});
 });
 
 describe("wire encoding", () => {

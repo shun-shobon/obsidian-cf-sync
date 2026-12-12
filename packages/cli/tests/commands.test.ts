@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { SyncOnce } from "@cf-sync/sync-core/sync/usecase/sync-once";
@@ -40,7 +40,7 @@ async function fixture() {
 		if (path === "/api/vaults" && request.method === "GET")
 			return Response.json([{ id: vaultId, name: "Notes" }]);
 		if (path === "/api/devices" && request.method === "POST")
-			return Response.json({ ...(await request.clone().json()), revoked: false });
+			return Response.json(await request.clone().json());
 		if (path === `/api/vaults/${vaultId}/snapshot`)
 			return Response.json({ revision: 0, r2Revision: 0, files: [], exclusions: [] });
 		throw new Error(`Unexpected request: ${request.method} ${path}`);
@@ -51,6 +51,7 @@ async function fixture() {
 		const context: CliContext = {
 			env: environment,
 			output: (line) => output.push(line),
+			error: (line) => output.push(line),
 			exitCode: 0,
 		};
 
@@ -134,6 +135,51 @@ it("returns exit 2 and JSON conflict details from the sync result", async () => 
 	expect(JSON.parse(f.output.pop()!)).toHaveProperty("conflicts", [conflict]);
 });
 
+it("--dry-run の綴りを誤ったら、通常の同期を始めずに誤ったオプションを知らせる", async () => {
+	const f = await fixture();
+	await f.initialize();
+	f.output.length = 0;
+	const run = vi.spyOn(SyncOnce.prototype, "run");
+
+	expect(await f.invoke(["sync", f.root, "--dryrun"])).toBe(1);
+
+	expect(run).not.toHaveBeenCalled();
+	expect(f.output).toEqual(["Unknown option: --dryrun. See --help."]);
+});
+
+it("ディレクトリを --directory で指定したら、現在のディレクトリを同期せずに誤ったオプションを知らせる", async () => {
+	const f = await fixture();
+	await f.initialize();
+	f.output.length = 0;
+	const run = vi.spyOn(SyncOnce.prototype, "run");
+
+	expect(await f.invoke(["sync", `--directory=${f.root}`])).toBe(1);
+
+	expect(run).not.toHaveBeenCalled();
+	expect(f.output).toEqual(["Unknown option: --directory. See --help."]);
+});
+
+it("認証情報の環境変数が欠けていたら、設定する変数名を知らせる", async () => {
+	const f = await fixture();
+	const env = { ...f.env, CF_ACCESS_CLIENT_ID: "" };
+
+	expect(await f.invoke(["config", "--server", origin], env)).toBe(1);
+
+	expect(f.output).toEqual(["Set both CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET."]);
+});
+
+it("保存した認証設定が壊れていたら、内容を引用せずに設定ファイルの場所を知らせる", async () => {
+	const f = await fixture();
+	const configFile = join(f.env.XDG_CONFIG_HOME, "obsidian-cf-sync/config.json");
+	await mkdir(dirname(configFile), { recursive: true });
+	await writeFile(configFile, `{"${origin}": {"clientId": "id", "clientSecret": service-secret}}`);
+	const env = { XDG_CONFIG_HOME: f.env.XDG_CONFIG_HOME };
+
+	expect(await f.invoke(["vault", "list", "--server", origin], env)).toBe(1);
+
+	expect(f.output).toEqual([`Invalid Service Token configuration: ${configFile}`]);
+});
+
 it("uses Citty help and error handling from the bundled entry point", async () => {
 	const f = await fixture();
 	const executable = join(f.directory, "bundle", "cli.mjs");
@@ -159,12 +205,19 @@ it("uses Citty help and error handling from the bundled entry point", async () =
 	const result = spawnSync(process.execPath, [executable, "unknown-command"], { encoding: "utf8" });
 	expect(result.status).toBe(1);
 	expect(result.stderr).toContain("Unknown command unknown-command");
+
+	const failure = spawnSync(process.execPath, [executable, "sync", f.root], { encoding: "utf8" });
+	expect(failure.status).toBe(1);
+	expect(failure.stderr).toContain("ENOENT");
+	expect(failure.stderr).not.toContain("    at ");
 });
 
 it("lets Citty reject missing required arguments and unknown subcommands", async () => {
 	const f = await fixture();
 
 	const cases: [string[], string][] = [
+		[["--dry-run", "sync", f.root], "Place options after the command"],
+		[["vault", "--json", "list"], "Place options after the command"],
 		[["init", "--server", origin], "Missing required argument: --vault"],
 		[["vault", "unknown"], "Unknown command unknown"],
 		[["vault"], "No command specified."],

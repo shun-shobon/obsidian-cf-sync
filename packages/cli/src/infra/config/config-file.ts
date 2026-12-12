@@ -8,7 +8,7 @@ import { credentialsSchema } from "../../domain/credentials";
 import type { Credentials } from "../../domain/credentials";
 import { ifExists } from "../fs/error-code";
 
-const configSchema = v.record(v.string(), credentialsSchema);
+const configSchema = v.pipe(v.string(), v.parseJson(), v.record(v.string(), credentialsSchema));
 
 type Config = v.InferOutput<typeof configSchema>;
 
@@ -19,13 +19,21 @@ function configPath(env: NodeJS.ProcessEnv): string {
 }
 
 export async function readConfig(env: NodeJS.ProcessEnv): Promise<Config> {
-	const text = await ifExists(readFile(configPath(env), "utf8"));
+	const path = configPath(env);
+	const text = await ifExists(readFile(path, "utf8"));
 
 	if (text === undefined) {
 		return {};
 	}
 
-	return v.parse(configSchema, JSON.parse(text));
+	const result = v.safeParse(configSchema, text);
+
+	// The parser's own message quotes the text around the error, which can be part of a Service Token.
+	if (!result.success) {
+		throw new Error(`Invalid Service Token configuration: ${path}`);
+	}
+
+	return result.output;
 }
 
 export async function writeConfig(
