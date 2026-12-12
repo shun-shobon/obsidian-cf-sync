@@ -168,8 +168,8 @@ export class SendPending {
 		dequeue(this.state.data, operation.opId);
 
 		const file = result.file;
-		if (file && result.conflict) {
-			this.state.reportConflict(file, conflictMessage(result));
+		if (file && result.conflictReason) {
+			this.state.reportConflict(file, conflictMessage(result.conflictReason));
 		}
 
 		// The record has waited for this without a path. A deletion conflict returns a separate preserved file,
@@ -217,19 +217,14 @@ export class SendPending {
 	}
 }
 
-function conflictMessage(result: OperationResult): string {
-	// Results persisted by the server before conflictReason existed can still be replayed for a retried opId.
-	if (result.conflictReason === undefined) {
-		return t(($) => $.sync.conflictPreserved);
-	}
-
-	const reasons: Record<NonNullable<OperationResult["conflictReason"]>, string> = {
+function conflictMessage(reason: NonNullable<OperationResult["conflictReason"]>): string {
+	const reasons: Record<typeof reason, string> = {
 		"move-rejected": t(($) => $.sync.moveRejected),
 		"edit-preserved": t(($) => $.sync.editPreserved),
 		"content-preserved": t(($) => $.sync.contentPreserved),
 	};
 
-	return reasons[result.conflictReason];
+	return reasons[reason];
 }
 
 function takesPath(operation: Operation): boolean {

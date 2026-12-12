@@ -40,7 +40,7 @@ async function fixture() {
 		if (path === "/api/vaults" && request.method === "GET")
 			return Response.json([{ id: vaultId, name: "Notes" }]);
 		if (path === "/api/devices" && request.method === "POST")
-			return Response.json({ ...(await request.clone().json()), revoked: false });
+			return Response.json(await request.clone().json());
 		if (path === `/api/vaults/${vaultId}/snapshot`)
 			return Response.json({ revision: 0, r2Revision: 0, files: [], exclusions: [] });
 		throw new Error(`Unexpected request: ${request.method} ${path}`);

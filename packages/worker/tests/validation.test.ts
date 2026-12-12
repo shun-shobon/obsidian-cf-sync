@@ -38,11 +38,11 @@ describe("account request validation", () => {
 		});
 
 		expect(response.status).toBe(200);
-		expect(await response.json()).toEqual({ id, name: "Laptop", revoked: false });
+		expect(await response.json()).toEqual({ id, name: "Laptop" });
 
 		const persisted = await app.request("/devices");
 
-		expect(await persisted.json()).toEqual([{ id, name: "Laptop", revoked: false }]);
+		expect(await persisted.json()).toEqual([{ id, name: "Laptop" }]);
 	});
 
 	it("rejects malformed JSON as invalid input without logging it", async () => {

@@ -9,7 +9,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { setLanguage } from "../src/i18n";
 import { IndexedDbStore } from "../src/infra/storage/indexed-db-store";
 
-const cases: [OperationResult["conflictReason"], string, string][] = [
+const cases: [NonNullable<OperationResult["conflictReason"]>, string, string][] = [
 	[
 		"move-rejected",
 		"Move rejected: path changed or destination occupied",
@@ -24,11 +24,6 @@ const cases: [OperationResult["conflictReason"], string, string][] = [
 		"content-preserved",
 		"Concurrent contents preserved as conflict copy",
 		"同時に変更された内容を競合コピーとして保護しました",
-	],
-	[
-		undefined,
-		"Conflicting content was preserved under a different name.",
-		"競合内容を別名で保護しました",
 	],
 ];
 
@@ -69,6 +64,7 @@ it.each(cases)(
 					previousRevision: 1,
 					previousPathRevision: 1,
 					conflict: true,
+					conflictReason,
 					file: {
 						id: crypto.randomUUID(),
 						path: "note.conflict.md",
@@ -80,9 +76,6 @@ it.each(cases)(
 						conflict: true,
 					},
 				};
-				if (conflictReason !== undefined) {
-					result.conflictReason = conflictReason;
-				}
 				const api = { operate: vi.fn().mockResolvedValue(result) } as unknown as ApiPort;
 				await new SendPending(
 					state,

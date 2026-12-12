@@ -26,19 +26,10 @@ export class SyncState {
 	) {}
 
 	async load(): Promise<void> {
-		const stored: LocalState | LegacyLocalState | undefined = await this.store.load();
-		if (!stored) {
-			return;
-		}
-
-		if (!isLegacy(stored)) {
+		const stored = await this.store.load();
+		if (stored) {
 			this.data = stored;
-
-			return;
 		}
-
-		this.data = upgradeLegacy(stored);
-		await this.persist();
 	}
 
 	// A file whose deletion is still queued keeps its record until the server accepts it, but no longer owns its path.
@@ -121,19 +112,6 @@ export class SyncState {
 		this.data.files = this.data.files.filter((file) => file.id !== fileId);
 		this.data.conflictIds = this.data.conflictIds.filter((id) => id !== fileId);
 	}
-}
-
-// Releases up to 0.3.1 stored whole conflict records. Rewriting them on load keeps the old shape out of the rest of the code.
-type LegacyLocalState = Omit<LocalState, "conflictIds"> & { conflicts: Pick<FileRecord, "id">[] };
-
-function isLegacy(state: LocalState | LegacyLocalState): state is LegacyLocalState {
-	return "conflicts" in state;
-}
-
-function upgradeLegacy(legacy: LegacyLocalState): LocalState {
-	const { conflicts, ...state } = legacy;
-
-	return { ...state, conflictIds: conflicts.map((file) => file.id) };
 }
 
 function errorMessage(error: unknown): string {

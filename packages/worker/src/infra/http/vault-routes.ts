@@ -93,8 +93,7 @@ vaultApiRoutes.post("/tickets", async (c) => {
 	url.searchParams.set("ticket", ticket.ticket);
 	c.header("Cache-Control", "no-store");
 
-	// Released plugins up to 0.3.1 reject a ticket response without expiresAt.
-	return c.json({ url: url.href, expiresAt: ticket.expiresAt });
+	return c.json({ url: url.href });
 });
 
 vaultApiRoutes.get("/blobs/:id", async (c) => {

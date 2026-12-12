@@ -14,6 +14,7 @@ interface FlushSnapshot {
 
 export class FlushVault {
 	constructor(
+		private readonly vaultId: string,
 		private readonly repository: VaultRepository,
 		private readonly sockets: VaultSockets,
 		private readonly archive: R2VaultArchive,
@@ -70,10 +71,10 @@ export class FlushVault {
 	}
 
 	private async flush(snapshot: FlushSnapshot): Promise<void> {
-		const written = await this.writeFiles(snapshot.meta, snapshot.writes);
+		const written = await this.writeFiles(snapshot.writes);
 
 		if (written) {
-			await this.deleteFiles(snapshot.meta, snapshot.deletedPaths);
+			await this.deleteFiles(snapshot.deletedPaths);
 		}
 
 		await this.serial(() => this.finish(snapshot, written));
@@ -97,7 +98,7 @@ export class FlushVault {
 		await this.maintenance.complete("flush", Date.now() + FLUSH_INTERVAL_MS);
 	}
 
-	private async writeFiles(meta: VaultMeta, writes: StoredFile[]): Promise<boolean> {
+	private async writeFiles(writes: StoredFile[]): Promise<boolean> {
 		for (const stored of writes) {
 			const content = await this.serial(async () => {
 				const current = await this.repository.findFile(stored.file.id);
@@ -113,7 +114,7 @@ export class FlushVault {
 				return false;
 			}
 
-			await this.archive.write(meta.vaultId, stored.file.path, content);
+			await this.archive.write(this.vaultId, stored.file.path, content);
 		}
 
 		return true;
@@ -124,7 +125,6 @@ export class FlushVault {
 			return;
 		}
 
-		const meta = await this.repository.meta();
 		const files = await this.repository.files();
 		const referenced = new Set<string>();
 
@@ -134,13 +134,13 @@ export class FlushVault {
 			}
 		}
 
-		const nextExpiry = await this.archive.collectUnreferenced(meta.vaultId, referenced);
+		const nextExpiry = await this.archive.collectUnreferenced(this.vaultId, referenced);
 		await this.maintenance.complete("blobs", nextExpiry);
 	}
 
-	private async deleteFiles(meta: VaultMeta, paths: string[]): Promise<void> {
+	private async deleteFiles(paths: string[]): Promise<void> {
 		for (const path of paths) {
-			await this.archive.delete(meta.vaultId, path);
+			await this.archive.delete(this.vaultId, path);
 		}
 	}
 }

@@ -1,4 +1,3 @@
-import { isExcluded } from "@cf-sync/protocol";
 import type { Content, OperationResult } from "@cf-sync/protocol";
 import { fromUint8Array } from "js-base64";
 
@@ -19,8 +18,6 @@ export class VaultRepository {
 	constructor(
 		private readonly storage: DurableObjectStorage,
 		private readonly maintenance: VaultMaintenance,
-		// Alarms scheduled before 2026-03-15 run without ctx.id.name, so later reads use meta.vaultId.
-		private readonly vaultId: string | undefined,
 	) {}
 
 	async initialize(): Promise<VaultMeta> {
@@ -30,11 +27,7 @@ export class VaultRepository {
 			return existing;
 		}
 
-		if (this.vaultId === undefined) {
-			throw new Error("Vault Durable Object must be addressed by name");
-		}
-
-		const meta: VaultMeta = { revision: 0, r2Revision: 0, exclusions: [], vaultId: this.vaultId };
+		const meta: VaultMeta = { revision: 0, r2Revision: 0, exclusions: [] };
 		await this.storage.put("meta", meta);
 
 		return meta;
@@ -120,24 +113,12 @@ export class VaultRepository {
 	}
 
 	async setExclusions(meta: VaultMeta, exclusions: string[]): Promise<void> {
-		const previous = meta.exclusions;
 		meta.exclusions = [...new Set(exclusions)];
 		meta.revision++;
 
 		await this.storage.transaction(async (tx) => {
 			await tx.put("meta", meta);
 			await this.maintenance.request("flush", tx);
-
-			for (const { file } of await this.files(tx)) {
-				const wasExcluded = isExcluded(file.path, previous);
-				const excluded = isExcluded(file.path, meta.exclusions);
-
-				// Flushes deployed before 2026-12 skipped excluded paths and still cleared their dirty marks,
-				// so the R2 object of a file that becomes included again can be stale.
-				if (wasExcluded && !excluded) {
-					await tx.put(`dirty:${file.path}`, meta.revision);
-				}
-			}
 		});
 	}
 

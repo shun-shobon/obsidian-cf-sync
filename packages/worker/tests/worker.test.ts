@@ -197,21 +197,10 @@ describe("Vault durable synchronization", () => {
 		expect((await s.snapshot()).r2Revision).toBe(1);
 	});
 
-	it("flushes to the stored vault when an alarm runs without the object name", async () => {
+	it("refuses a vault that was not addressed by name", () => {
 		const s = setup();
-		await s.operation(create("a.md", "one"));
-		s.restart(null);
-		await s.alarm();
 
-		expect(s.objects.get(`vaults/${s.vaultId}/files/a.md`)).toBe("one");
-	});
-
-	it("refuses to initialize a vault that was not addressed by name", async () => {
-		const s = setup();
-		s.restart(null);
-
-		await expect(s.snapshot()).rejects.toThrow("Vault Durable Object must be addressed by name");
-		expect(s.storage.data.has("meta")).toBe(false);
+		expect(() => s.restart(null)).toThrow("Vault Durable Object must be addressed by name");
 	});
 
 	it("converges offline text edits and preserves edited content on stale deletion", async () => {
@@ -366,20 +355,6 @@ describe("Vault durable synchronization", () => {
 		expect((await s.snapshot()).r2Revision).toBe(2);
 	});
 
-	it("writes a file to R2 again when its path is no longer excluded", async () => {
-		const s = setup();
-		await s.operation(create("folder/a.md", "keep"));
-		await s.exclusions(["folder"]);
-		await s.alarm();
-		// Flushes deployed before 2026-12 left a file excluded before the alarm out of R2.
-		s.objects.clear();
-
-		await s.exclusions([]);
-		await s.alarm();
-
-		expect([...s.objects.values()]).toEqual(["keep"]);
-	});
-
 	it("does not remove the old R2 path until the new path is persisted", async () => {
 		const s = setup();
 		const op = create("old.md", "safe");
@@ -516,25 +491,6 @@ describe("Durable Object RPC", () => {
 			ok: true,
 			value: undefined,
 		});
-	});
-
-	it("treats a device revoked by an earlier version as deleted", async () => {
-		const s = accountSetup();
-		const device = { id: crypto.randomUUID(), name: "Laptop" };
-		const vault = { id: crypto.randomUUID(), name: "Notes" };
-		unwrapRpcResult(await s.account.createVault(vault));
-		await s.storage.put(`device:${device.id}`, { ...device, revoked: true });
-
-		expect(unwrapRpcResult(await s.account.devices())).toEqual([]);
-		expect(await s.account.authorizeVaultAccess(device.id, vault.id)).toMatchObject({
-			ok: false,
-			error: { kind: "forbidden" },
-		});
-
-		unwrapRpcResult(await s.account.registerDevice(device));
-
-		expect(unwrapRpcResult(await s.account.devices())).toEqual([device]);
-		unwrapRpcResult(await s.account.authorizeVaultAccess(device.id, vault.id));
 	});
 
 	it("registers and reads account devices and vaults through methods", async () => {
