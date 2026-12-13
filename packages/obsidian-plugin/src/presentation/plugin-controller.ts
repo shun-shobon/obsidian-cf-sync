@@ -66,26 +66,29 @@ export class PluginController {
 		);
 	}
 
-	login() {
-		return loginInBrowser(this.app, {
+	/** Resolves once the login dialog is closed and a finished login has registered this device. */
+	async login() {
+		let completion = Promise.resolve();
+
+		await loginInBrowser(this.app, {
 			prepare: () => this.authentication().begin(),
-			finish: (loginCode) => this.finishLogin(loginCode),
+			finish: async (loginCode) => {
+				await this.authentication().finish(loginCode);
+
+				// The login code is consumed at this point. Keeping the dialog open for a later failure
+				// would only let the user paste a code that can no longer be used.
+				completion = this.run(() => this.completeLogin());
+			},
 			report: (error) => this.report(error),
 		});
-	}
 
-	private async finishLogin(loginCode: string) {
-		await this.authentication().finish(loginCode);
-
-		// The login code is consumed at this point. Keeping the dialog open for a later failure would
-		// only let the user paste a code that can no longer be used.
-		void this.run(() => this.completeLogin());
+		await completion;
 	}
 
 	private async completeLogin() {
 		await this.account().registerDevice(this.config.deviceId, this.config.deviceName);
 		showNotice(t(($) => $.ui.loginSuccess));
-		await this.connect();
+		void this.run(() => this.connect());
 	}
 
 	async logout() {

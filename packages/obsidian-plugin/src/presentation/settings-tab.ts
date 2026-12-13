@@ -43,11 +43,12 @@ export class SyncSettingsTab extends PluginSettingTab {
 					},
 					{
 						name: t(($) => $.ui.deviceName),
+						desc: t(($) => $.ui.deviceId, { id: this.controller.config.deviceId }),
 						render: (setting) => this.renderDeviceName(setting),
 					},
 					{
 						name: t(($) => $.ui.authentication),
-						desc: t(($) => $.ui.authenticationDescription),
+						desc: this.authenticationDescription(),
 						render: (setting) => this.renderAuthenticationSettings(setting),
 					},
 					{
@@ -69,11 +70,23 @@ export class SyncSettingsTab extends PluginSettingTab {
 			},
 		];
 
-		if (this.controller.config.server && this.controller.config.auth.tokens) {
+		if (this.isLoggedIn()) {
 			definitions.push(...this.remoteSettingDefinitions());
 		}
 
 		return definitions;
+	}
+
+	private isLoggedIn(): boolean {
+		return Boolean(this.controller.config.server && this.controller.config.auth.tokens);
+	}
+
+	private authenticationDescription(): string {
+		if (this.isLoggedIn()) {
+			return t(($) => $.ui.loggedIn);
+		}
+
+		return t(($) => $.ui.loggedOut);
 	}
 
 	private remoteSettingDefinitions() {
@@ -133,13 +146,8 @@ export class SyncSettingsTab extends PluginSettingTab {
 	}
 
 	private renderAuthenticationSettings(setting: Setting) {
-		setting
-			.addButton((button) =>
-				button.setButtonText(t(($) => $.ui.loginInBrowser)).onClick(() => {
-					void this.controller.run(() => this.controller.login());
-				}),
-			)
-			.addButton((button) =>
+		if (this.isLoggedIn()) {
+			setting.addButton((button) =>
 				button.setButtonText(t(($) => $.ui.logout)).onClick(() => {
 					void this.controller.run(async () => {
 						await this.controller.logout();
@@ -147,6 +155,20 @@ export class SyncSettingsTab extends PluginSettingTab {
 					});
 				}),
 			);
+			return;
+		}
+
+		setting.addButton((button) =>
+			button
+				.setButtonText(t(($) => $.ui.loginInBrowser))
+				.setCta()
+				.onClick(() => {
+					void this.controller.run(async () => {
+						await this.controller.login();
+						this.refresh();
+					});
+				}),
+		);
 	}
 
 	private renderSyncSettings(setting: Setting) {

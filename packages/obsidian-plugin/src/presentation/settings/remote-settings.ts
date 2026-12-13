@@ -140,8 +140,14 @@ function deviceItem(
 	controller: PluginController,
 	refresh: () => void,
 ): SettingGroupItem {
+	let name = device.name;
+
+	if (device.id === controller.config.deviceId) {
+		name = t(($) => $.ui.currentDevice, { name: device.name });
+	}
+
 	return {
-		name: device.name,
+		name,
 		desc: device.id,
 		render: (setting) => {
 			setting.addButton((button) =>

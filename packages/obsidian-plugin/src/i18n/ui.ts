@@ -4,8 +4,10 @@ export const enUI = {
 	save: "Save",
 	deviceName: "Device name",
 	authentication: "Authentication",
-	authenticationDescription:
-		"Tokens are stored in this plugin’s data.json on this device. Do not share this file.",
+	deviceId: "Device ID: {{id}}",
+	loggedIn:
+		"Logged in. Tokens are stored in this plugin’s data.json on this device. Do not share this file.",
+	loggedOut: "Not logged in.",
 	loginInBrowser: "Log in with browser",
 	preparingLogin: "Preparing login…",
 	openBrowserStep: "1. Log in with your browser",
@@ -35,6 +37,7 @@ export const enUI = {
 	vaultNameRequired: "Enter a vault name",
 	devices: "Devices",
 	deleteDevice: "Delete",
+	currentDevice: "{{name}} (this device)",
 	excludedPaths: "Excluded paths",
 	excludedPathsDescription:
 		"One path per line. Folders include their contents. Wildcards are not supported.",
@@ -62,8 +65,10 @@ export const jaUI = {
 	save: "保存",
 	deviceName: "端末名",
 	authentication: "認証",
-	authenticationDescription:
-		"トークンはこの端末のプラグイン data.json に保存されます。このファイルを共有しないでください。",
+	deviceId: "端末 ID: {{id}}",
+	loggedIn:
+		"ログイン済みです。トークンはこの端末のプラグイン data.json に保存されます。このファイルを共有しないでください。",
+	loggedOut: "ログインしていません。",
 	loginInBrowser: "ブラウザでログイン",
 	preparingLogin: "ログインの準備中…",
 	openBrowserStep: "1. ブラウザでログイン",
@@ -93,6 +98,7 @@ export const jaUI = {
 	vaultNameRequired: "Vault 名を入力してください",
 	devices: "端末",
 	deleteDevice: "削除",
+	currentDevice: "{{name}}（この端末）",
 	excludedPaths: "除外パス",
 	excludedPathsDescription: "1 行に 1 パス。フォルダー以下も対象です。ワイルドカードは使えません。",
 	conflictFiles: "競合ファイル",
