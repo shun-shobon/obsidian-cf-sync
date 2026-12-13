@@ -23,12 +23,12 @@
 		"yjs": "catalog:"
 	},
 	"devDependencies": {
-		"@codemirror/commands": "6.11.0",
-		"@codemirror/state": "6.5.0",
-		"@codemirror/view": "6.38.6",
+		"@codemirror/commands": "6.11.2",
+		"@codemirror/state": "6.7.6",
+		"@codemirror/view": "6.43.13",
 		"@types/auth-header": "1.0.6",
 		"fake-indexeddb": "catalog:",
-		"happy-dom": "20.14.0",
+		"happy-dom": "21.0.4",
 		"obsidian": "1.16.0",
 		"tsdown": "0.23.9"
 	}

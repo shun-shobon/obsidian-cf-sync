@@ -46,7 +46,7 @@ vi.mock("obsidian", () => ({
 	},
 }));
 
-const app = {} as App;
+const app = {} as unknown as App;
 const url = "https://auth.example.com/authorize?state=test&code_challenge=challenge";
 
 beforeEach(() => {

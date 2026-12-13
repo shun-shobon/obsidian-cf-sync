@@ -84,7 +84,7 @@ export class BlobStorage {
 		let options: R2ListOptions = { prefix };
 		let nextExpiry: number | null = null;
 
-		for (;;) {
+		while (true) {
 			const listing = await this.bucket.list(options);
 			nextExpiry = await this.deleteExpired(listing.objects, referenced, nextExpiry);
 

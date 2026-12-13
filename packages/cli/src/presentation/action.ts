@@ -77,7 +77,7 @@ function errorMessage(error: unknown): string {
 
 // citty drops options written before the subcommand name without reporting them.
 export function requireSubcommandFirst({ rawArgs }: { rawArgs: string[] }) {
-	if (rawArgs[0]?.startsWith("-") === true) {
+	if (rawArgs[0]?.startsWith("-") ?? false) {
 		throw new Error("Place options after the command. See --help.");
 	}
 }

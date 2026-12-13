@@ -12,7 +12,7 @@ export function createSyncCommand(context: CliContext) {
 			"dry-run": { type: "boolean", description: "Show planned changes without applying them" },
 		},
 		async run({ args }) {
-			if (args["dry-run"] === true) {
+			if (args["dry-run"] ?? false) {
 				const plan = await planSynchronization(args.directory, context.env);
 
 				writeOutput(context, args.json, { dryRun: true, ...plan }, formatPlan(plan));

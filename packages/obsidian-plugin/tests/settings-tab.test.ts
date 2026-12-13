@@ -30,7 +30,7 @@ function createTab() {
 		setDeviceName: vi.fn(async () => {}),
 		run: (operation: () => Promise<void>) => operation(),
 	} as unknown as PluginController;
-	const tab = new SyncSettingsTab({} as App, {} as Plugin, controller);
+	const tab = new SyncSettingsTab({} as unknown as App, {} as unknown as Plugin, controller);
 	const update = vi.spyOn(tab, "update");
 	return { tab, api, account, deleteDevice, saveDeviceName, update };
 }
