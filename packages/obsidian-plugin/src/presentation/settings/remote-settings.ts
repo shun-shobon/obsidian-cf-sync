@@ -64,6 +64,7 @@ export function remoteSettingDefinitions(
 		},
 		{
 			name: t(($) => $.ui.createRemoteVault),
+			desc: t(($) => $.ui.createRemoteVaultDescription),
 			render: (setting) => renderCreateVault(setting, controller, refresh),
 		},
 		{
@@ -223,7 +224,7 @@ function renderCreateVault(setting: Setting, controller: PluginController, refre
 	let name = "";
 	setting
 		.addText((input) =>
-			input.onChange((value) => {
+			input.setPlaceholder(t(($) => $.ui.vaultName)).onChange((value) => {
 				name = value.trim();
 			}),
 		)
