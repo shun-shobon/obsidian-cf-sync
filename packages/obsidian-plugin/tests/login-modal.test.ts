@@ -1,20 +1,47 @@
 import type { App } from "obsidian";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Mock } from "vitest";
 
 import { loginInBrowser } from "../src/presentation/login-modal";
+import type { LoginActions } from "../src/presentation/login-modal";
 
-type ClickListener = (event: { preventDefault: () => void }) => void;
+type Listener = (event: { preventDefault: () => void }) => void;
+
+interface FakeElement {
+	tag: string;
+	options: { text?: string; href?: string; type?: string; placeholder?: string };
+	listeners: Map<string, Listener>;
+	children: FakeElement[];
+	value: string;
+	disabled: boolean;
+	addEventListener: (type: string, listener: Listener) => void;
+	createEl: (tag: string, options: FakeElement["options"]) => FakeElement;
+}
 
 const ui = vi.hoisted(() => ({
 	desktop: false,
-	elements: [] as {
-		tag: string;
-		options: { text?: string; href?: string };
-		addEventListener: Mock<(type: string, listener: ClickListener) => void>;
-	}[],
+	elements: [] as FakeElement[],
+	open: false,
 	close: () => {},
 }));
+
+function createElement(tag: string, options: FakeElement["options"]): FakeElement {
+	const element: FakeElement = {
+		tag,
+		options,
+		listeners: new Map(),
+		children: [],
+		value: "",
+		disabled: false,
+		addEventListener: (type, listener) => element.listeners.set(type, listener),
+		createEl: (childTag, childOptions) => {
+			const child = createElement(childTag, childOptions);
+			element.children.push(child);
+			return child;
+		},
+	};
+
+	return element;
+}
 
 vi.mock("obsidian", () => ({
 	Platform: {
@@ -28,8 +55,8 @@ vi.mock("obsidian", () => ({
 			empty: () => {
 				ui.elements = [];
 			},
-			createEl: (tag: string, options: { text?: string; href?: string }) => {
-				const element = { tag, options, addEventListener: vi.fn() };
+			createEl: (tag: string, options: FakeElement["options"]) => {
+				const element = createElement(tag, options);
 				ui.elements.push(element);
 				return element;
 			},
@@ -37,10 +64,12 @@ vi.mock("obsidian", () => ({
 		onOpen() {}
 		onClose() {}
 		open() {
+			ui.open = true;
 			ui.close = () => this.close();
 			this.onOpen();
 		}
 		close() {
+			ui.open = false;
 			this.onClose();
 		}
 	},
@@ -49,54 +78,98 @@ vi.mock("obsidian", () => ({
 const app = {} as unknown as App;
 const url = "https://auth.example.com/authorize?state=test&code_challenge=challenge";
 
+function actions(overrides: Partial<LoginActions> = {}): LoginActions {
+	return {
+		prepare: () => Promise.resolve(url),
+		finish: vi.fn(async () => {}),
+		report: vi.fn(),
+		...overrides,
+	};
+}
+
+function find(tag: string): FakeElement | undefined {
+	const all = ui.elements.flatMap((element) => [element, ...element.children]);
+
+	return all.find((element) => element.tag === tag);
+}
+
+function submit(): { preventDefault: () => void } {
+	const event = { preventDefault: vi.fn() };
+	find("form")?.listeners.get("submit")?.(event);
+
+	return event;
+}
+
 beforeEach(() => {
-	vi.useFakeTimers();
 	ui.desktop = false;
 	ui.elements = [];
-	vi.stubGlobal("window", { open: vi.fn(), setTimeout: globalThis.setTimeout });
+	ui.open = false;
+	vi.stubGlobal("window", { open: vi.fn() });
 });
 afterEach(() => {
-	vi.useRealTimers();
 	vi.unstubAllGlobals();
 });
 
 describe("browser login", () => {
-	it("shows progress immediately, then a native mobile link without opening a popup", async () => {
+	it("shows progress immediately, then a native mobile link and a field for the login code", async () => {
 		let resolve!: (url: string) => void;
 		const pending = new Promise<string>((done) => {
 			resolve = done;
 		});
-		const preparation = loginInBrowser(app, () => pending);
+		const preparation = loginInBrowser(app, actions({ prepare: () => pending }));
 		expect(ui.elements.map((element) => element.options.text)).toEqual(["Preparing login…"]);
 
 		resolve(url);
 		await preparation;
 
-		const link = ui.elements.find((element) => element.tag === "a");
-		expect(link?.options).toEqual({ href: url, text: "Log in with browser" });
+		const link = find("a");
+		expect(link?.options).toEqual({ href: url, text: "Open browser" });
+		expect(find("input")?.options).toMatchObject({ type: "text", placeholder: "Login code" });
+		expect(find("button")?.options).toEqual({ type: "submit", text: "Log in" });
+
 		const event = { preventDefault: vi.fn() };
-		link?.addEventListener.mock.calls[0]?.[1](event);
+		link?.listeners.get("click")?.(event);
 		expect(event.preventDefault).not.toHaveBeenCalled();
-		expect(ui.elements).toContain(link);
 		expect(window.open).not.toHaveBeenCalled();
-		vi.runAllTimers();
-		expect(ui.elements).toEqual([]);
+		expect(ui.open).toBe(true);
 	});
 
-	it("opens the desktop default browser synchronously only when the link is clicked", async () => {
+	it("opens the desktop default browser only when the link is clicked and keeps the dialog open", async () => {
 		ui.desktop = true;
-		await loginInBrowser(app, () => Promise.resolve(url));
+		await loginInBrowser(app, actions());
 		expect(window.open).not.toHaveBeenCalled();
 
-		const link = ui.elements.find((element) => element.tag === "a");
-		const listener = link?.addEventListener.mock.calls[0];
-		expect(listener?.[0]).toBe("click");
 		const event = { preventDefault: vi.fn() };
-		listener?.[1](event);
+		find("a")?.listeners.get("click")?.(event);
+
 		expect(event.preventDefault).toHaveBeenCalledOnce();
 		expect(window.open).toHaveBeenCalledExactlyOnceWith(url, "_external");
-		vi.runAllTimers();
-		expect(ui.elements).toEqual([]);
+		expect(ui.open).toBe(true);
+	});
+
+	it("finishes the login with the pasted code and closes the dialog", async () => {
+		const login = actions();
+		await loginInBrowser(app, login);
+		find("input")!.value = "code#state";
+
+		const event = submit();
+
+		expect(event.preventDefault).toHaveBeenCalledOnce();
+		expect(login.finish).toHaveBeenCalledExactlyOnceWith("code#state");
+		await vi.waitFor(() => expect(ui.open).toBe(false));
+		expect(login.report).not.toHaveBeenCalled();
+	});
+
+	it("reports a rejected login code and keeps the dialog open to paste again", async () => {
+		const error = new Error("The login code is invalid.");
+		const login = actions({ finish: vi.fn(() => Promise.reject(error)) });
+		await loginInBrowser(app, login);
+
+		submit();
+
+		await vi.waitFor(() => expect(login.report).toHaveBeenCalledExactlyOnceWith(error));
+		expect(ui.open).toBe(true);
+		expect(find("button")?.disabled).toBe(false);
 	});
 
 	it("does not render a login link after the modal is closed during preparation", async () => {
@@ -104,7 +177,7 @@ describe("browser login", () => {
 		const pending = new Promise<string>((done) => {
 			resolve = done;
 		});
-		const preparation = loginInBrowser(app, () => pending);
+		const preparation = loginInBrowser(app, actions({ prepare: () => pending }));
 		ui.close();
 		resolve(url);
 		await preparation;
@@ -114,7 +187,9 @@ describe("browser login", () => {
 
 	it("closes the progress view and propagates preparation errors for the controller to report", async () => {
 		const error = new Error("Registration failed");
-		await expect(loginInBrowser(app, () => Promise.reject(error))).rejects.toBe(error);
+		await expect(
+			loginInBrowser(app, actions({ prepare: () => Promise.reject(error) })),
+		).rejects.toBe(error);
 		expect(ui.elements).toEqual([]);
 		expect(window.open).not.toHaveBeenCalled();
 	});

@@ -2,17 +2,14 @@ import { calculatePKCECodeChallenge } from "oauth4webapi";
 import * as v from "valibot";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { authStateSchema, metadataSchema } from "../src/domain/auth-state";
-import type { AuthState } from "../src/domain/auth-state";
-import { serverOrigin } from "../src/domain/server-origin";
-import { setLanguage } from "../src/i18n";
-import { OAuthClient, tokenResponseSchema } from "../src/infra/auth/oauth-client";
+import { authStateSchema, metadataSchema } from "../src/auth/domain/auth-state";
+import type { AuthState } from "../src/auth/domain/auth-state";
+import { OAuthClient, tokenResponseSchema } from "../src/auth/infra/oauth-client";
+import { setSyncLanguage } from "../src/i18n/index";
 import type { HttpRequest, HttpResponse, Transport } from "../src/infra/http/transport";
 
-const serverOriginMessage = "サーバーはパスを含まない HTTPS URL を指定してください";
-
-beforeEach(() => setLanguage("ja"));
-afterEach(() => setLanguage("en"));
+beforeEach(() => setSyncLanguage("ja"));
+afterEach(() => setSyncLanguage("en"));
 
 const resource = "https://sync.example.com/api";
 const resourceMetadataUrl =
@@ -103,27 +100,48 @@ describe("Managed OAuth", () => {
 			token_endpoint_auth_method: "none",
 			resource,
 		});
-		const params = { code: "code", state: state.pending!.state };
-		await client.finish(params);
+		const loginCode = `code#${state.pending!.state}`;
+		await client.finish(loginCode);
 		expect(await client.token()).toBe("oauth:secret");
 		const exchangeRequest = requests.find((request) => request.url === metadata.token_endpoint);
 		const exchangeBody = new URLSearchParams(exchangeRequest!.body as string);
 		expect(exchangeBody.get("resource")).toBe(resource);
-		await expect(client.finish(params)).rejects.toThrow("無効");
+		await expect(client.finish(loginCode)).rejects.toThrow("無効");
 	});
 
 	it("rejects a mismatching callback without consuming a valid login", async () => {
 		const { client, state, requests } = setup();
 		await client.begin();
-		await expect(client.finish({ code: "evil", state: "bad" })).rejects.toThrow("無効");
+		await expect(client.finish("evil#bad")).rejects.toThrow("無効");
 		expect(state.pending).toBeDefined();
 		expect(requests).toHaveLength(4);
+	});
+
+	it.each(["code", "#state", "code#", ""])(
+		"ログインコードの形式が正しくなければ、進行中のログインを残して拒否する: %s",
+		async (loginCode) => {
+			const { client, state, requests } = setup();
+			await client.begin();
+
+			await expect(client.finish(loginCode)).rejects.toThrow("ログインコード");
+			expect(state.pending).toBeDefined();
+			expect(requests).toHaveLength(4);
+		},
+	);
+
+	it("貼り付けたログインコードの前後の空白を無視する", async () => {
+		const { client, state } = setup();
+		await client.begin();
+
+		await client.finish(`  code#${state.pending!.state}\n`);
+
+		expect(await client.token()).toBe("oauth:secret");
 	});
 
 	it("refreshes concurrent requests once and retains rotated token on disk", async () => {
 		const { client, state, requests } = setup();
 		await client.begin();
-		await client.finish({ code: "code", state: state.pending!.state });
+		await client.finish(`code#${state.pending!.state}`);
 		state.tokens!.expiresAt = 0;
 		const tokens = await Promise.all([client.token(), client.token(), client.token()]);
 		expect(tokens).toEqual(["oauth:secret", "oauth:secret", "oauth:secret"]);
@@ -136,20 +154,11 @@ describe("Managed OAuth", () => {
 		}
 	});
 
-	it("validates HTTPS server origins", () => {
-		expect(serverOrigin("https://sync.example.com/")).toBe("https://sync.example.com");
-		expect(() => serverOrigin("http://sync.example.com")).toThrow(serverOriginMessage);
-		expect(() => serverOrigin("https://sync.example.com/api")).toThrow(serverOriginMessage);
-		expect(() => serverOrigin("https://user:pass@sync.example.com")).toThrow(serverOriginMessage);
-	});
-
 	it("refuses expired callbacks and keeps token secrets out of authorization URLs", async () => {
 		const { client, state } = setup();
 		const url = await client.begin();
 		state.pending!.createdAt = Date.now() - 601_000;
-		await expect(client.finish({ code: "code", state: state.pending!.state })).rejects.toThrow(
-			"期限",
-		);
+		await expect(client.finish(`code#${state.pending!.state}`)).rejects.toThrow("期限");
 		expect(url).not.toContain("verifier");
 		expect(url).not.toContain("refresh_token");
 	});
@@ -226,7 +235,7 @@ describe("Managed OAuth", () => {
 		);
 
 		const refresh = client.token();
-		await client.finish({ state: "login", code: "code" });
+		await client.finish("code#login");
 		rejectRefresh();
 
 		await expect(refresh).rejects.toThrow("変更");
@@ -243,7 +252,7 @@ describe("Managed OAuth", () => {
 			async () => {},
 		);
 
-		await expect(client.finish({ state: "login", code: "code" })).rejects.toThrow("リフレッシュ");
+		await expect(client.finish("code#login")).rejects.toThrow("リフレッシュ");
 
 		expect(state.tokens).toMatchObject({ accessToken: "old", refreshToken: "old-refresh" });
 	});
@@ -251,7 +260,7 @@ describe("Managed OAuth", () => {
 	it("ログイン済みで再ログインを始めても、進行中の更新を取り消さず、クライアント登録も作り直さない", async () => {
 		const { client, state, requests } = setup();
 		await client.begin();
-		await client.finish({ state: state.pending!.state, code: "code" });
+		await client.finish(`code#${state.pending!.state}`);
 		state.tokens!.expiresAt = 0;
 
 		const refresh = client.token();
@@ -268,7 +277,7 @@ describe("Managed OAuth", () => {
 		const { client, state } = setup();
 		await client.begin();
 
-		const finish = client.finish({ state: state.pending!.state, code: "code" });
+		const finish = client.finish(`code#${state.pending!.state}`);
 		await client.logout();
 
 		await expect(finish).rejects.toThrow("変更");
@@ -305,7 +314,7 @@ describe("Managed OAuth", () => {
 
 		await expect(abandoned).rejects.toThrow("変更");
 		expect(state.registration?.clientId).toBe("client");
-		await client.finish({ state: url.searchParams.get("state")!, code: "code" });
+		await client.finish(`code#${url.searchParams.get("state")!}`);
 		expect(await client.token()).toBe("oauth:secret");
 	});
 });

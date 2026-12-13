@@ -1,4 +1,5 @@
 import { pathSchema } from "@cf-sync/protocol";
+import { OAuthClient } from "@cf-sync/sync-core/auth/infra/oauth-client";
 import { AccountApi } from "@cf-sync/sync-core/infra/http/server-api";
 import type { SyncStatus } from "@cf-sync/sync-core/sync/domain/sync-state";
 import { SyncEngine } from "@cf-sync/sync-core/sync/usecase/sync-engine";
@@ -8,7 +9,6 @@ import * as v from "valibot";
 
 import type { Settings } from "../domain/plugin-settings";
 import { t } from "../i18n";
-import { OAuthClient } from "../infra/auth/oauth-client";
 import { SyncApi, serverConnection } from "../infra/http/api-client";
 import { obsidianTransport } from "../infra/obsidian/http-transport";
 import { ObsidianVault } from "../infra/obsidian/vault-adapter";
@@ -67,11 +67,22 @@ export class PluginController {
 	}
 
 	login() {
-		return loginInBrowser(this.app, () => this.authentication().begin());
+		return loginInBrowser(this.app, {
+			prepare: () => this.authentication().begin(),
+			finish: (loginCode) => this.finishLogin(loginCode),
+			report: (error) => this.report(error),
+		});
 	}
 
-	async finishLogin(params: Record<string, string>) {
-		await this.authentication().finish(params);
+	private async finishLogin(loginCode: string) {
+		await this.authentication().finish(loginCode);
+
+		// The login code is consumed at this point. Keeping the dialog open for a later failure would
+		// only let the user paste a code that can no longer be used.
+		void this.run(() => this.completeLogin());
+	}
+
+	private async completeLogin() {
 		await this.account().registerDevice(this.config.deviceId, this.config.deviceName);
 		showNotice(t(($) => $.ui.loginSuccess));
 		await this.connect();

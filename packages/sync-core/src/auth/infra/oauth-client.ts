@@ -1,4 +1,4 @@
-import { ConnectionError } from "@cf-sync/sync-core/domain/connection-error";
+import { parseLoginCode } from "@cf-sync/protocol";
 import {
 	calculatePKCECodeChallenge,
 	generateRandomCodeVerifier,
@@ -6,9 +6,10 @@ import {
 } from "oauth4webapi";
 import * as v from "valibot";
 
-import type { AuthState } from "../../domain/auth-state";
+import { ConnectionError } from "../../domain/connection-error";
 import { t } from "../../i18n";
-import type { Transport } from "../http/transport";
+import type { Transport } from "../../infra/http/transport";
+import type { AuthState } from "../domain/auth-state";
 import { registerClient } from "./oauth-provider";
 
 export const tokenResponseSchema = v.object({
@@ -79,14 +80,20 @@ export class OAuthClient {
 		return await registerClient(this.origin, this.transport);
 	}
 
-	async finish(params: Record<string, string>): Promise<void> {
+	async finish(loginCode: string): Promise<void> {
 		const pending = this.state.pending;
-		const { state, code, error } = params;
 
 		if (!pending) {
 			throw new Error(t(($) => $.errors.loginExpired));
 		}
 
+		const parsed = parseLoginCode(loginCode);
+
+		if (!parsed) {
+			throw new Error(t(($) => $.errors.loginCodeInvalid));
+		}
+
+		const { code, state } = parsed;
 		const stateMatches = state === pending.state;
 		const isExpired = Date.now() - pending.createdAt > 10 * 60_000;
 
@@ -97,12 +104,6 @@ export class OAuthClient {
 		const generation = this.generation;
 		delete this.state.pending;
 		await this.save();
-
-		const isDenied = error !== undefined && error !== "";
-
-		if (isDenied || code === undefined || code === "") {
-			throw new Error(t(($) => $.errors.loginDenied));
-		}
 
 		const response = await this.requestTokens({
 			grant_type: "authorization_code",
