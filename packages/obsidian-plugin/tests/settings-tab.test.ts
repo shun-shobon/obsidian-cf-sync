@@ -1,8 +1,14 @@
-import type { App, Plugin, Setting, SettingDefinitionItem } from "obsidian";
+import type { App, Plugin, Setting, SettingDefinitionItem, SettingDefinitionList } from "obsidian";
 import { describe, expect, it, vi } from "vitest";
 
 import type { PluginController } from "../src/presentation/plugin-controller";
 import { SyncSettingsTab } from "../src/presentation/settings-tab";
+
+const exclusionModal = vi.hoisted(() => ({
+	excluded: [] as string[],
+	choose: (_path: string) => {},
+	opened: 0,
+}));
 
 vi.mock("obsidian", () => ({
 	PluginSettingTab: class {
@@ -11,12 +17,25 @@ vi.mock("obsidian", () => ({
 		hide() {}
 	},
 }));
+vi.mock("../src/presentation/settings/exclusion-suggest-modal", () => ({
+	ExclusionSuggestModal: class {
+		constructor(_app: App, excluded: string[], choose: (path: string) => void) {
+			exclusionModal.excluded = excluded;
+			exclusionModal.choose = choose;
+		}
+
+		open() {
+			exclusionModal.opened++;
+		}
+	},
+}));
 
 function createTab() {
 	const api = vi.fn();
 	const account = vi.fn();
 	const deleteDevice = vi.fn(async () => {});
 	const saveDeviceName = vi.fn(async () => {});
+	const saveExclusions = vi.fn(async (_paths: string[]) => {});
 	const logout = vi.fn(async () => {
 		delete controller.config.auth.tokens;
 	});
@@ -36,12 +55,23 @@ function createTab() {
 		login,
 		logout,
 		saveDeviceName,
+		saveExclusions,
 		setDeviceName: vi.fn(async () => {}),
 		run: (operation: () => Promise<void>) => operation(),
 	} as unknown as PluginController;
 	const tab = new SyncSettingsTab({} as unknown as App, {} as unknown as Plugin, controller);
 	const update = vi.spyOn(tab, "update");
-	return { tab, controller, api, account, deleteDevice, login, saveDeviceName, update };
+	return {
+		tab,
+		controller,
+		api,
+		account,
+		deleteDevice,
+		login,
+		saveDeviceName,
+		saveExclusions,
+		update,
+	};
 }
 
 function findSetting(tab: SyncSettingsTab, name: string) {
@@ -140,6 +170,7 @@ describe("declarative settings", () => {
 			"Devices",
 			"Loading",
 			"Excluded paths",
+			"Loading",
 			"Conflict files",
 			"Loading",
 		]);
@@ -284,5 +315,46 @@ describe("declarative settings", () => {
 
 		await vi.waitFor(() => expect(update).toHaveBeenCalledOnce());
 		expect(saveDeviceName).toHaveBeenCalledOnce();
+	});
+
+	it("除外パスを一覧で表示し、追加と削除をそれぞれその場で保存する", async () => {
+		const { tab, api, saveExclusions, update } = createTab();
+		api.mockReturnValue({
+			snapshot: async () => ({
+				revision: 0,
+				r2Revision: 0,
+				files: [],
+				exclusions: ["Private", "Inbox/draft.md"],
+			}),
+		});
+		const exclusions = () => {
+			const item = tab
+				.getSettingDefinitions()
+				.find((candidate) => "heading" in candidate && candidate.heading === "Excluded paths");
+			if (!item || !("type" in item) || item.type !== "list") {
+				throw new Error("Excluded paths list is missing");
+			}
+			return item as SettingDefinitionList;
+		};
+		const load = async () => {
+			expect(exclusions()).not.toHaveProperty("onDelete");
+			const loaded = update.mock.calls.length;
+			render(exclusions().items?.[0]);
+			await vi.waitFor(() => expect(update.mock.calls.length).toBeGreaterThan(loaded));
+		};
+
+		await load();
+		expect(exclusions().items).toMatchObject([{ name: "Private" }, { name: "Inbox/draft.md" }]);
+		exclusions().addItem?.action({} as HTMLElement);
+		expect(exclusionModal.opened).toBe(1);
+		expect(exclusionModal.excluded).toEqual(["Private", "Inbox/draft.md"]);
+		exclusionModal.choose("Archive");
+		await vi.waitFor(() =>
+			expect(saveExclusions).toHaveBeenCalledWith(["Private", "Inbox/draft.md", "Archive"]),
+		);
+
+		await load();
+		exclusions().onDelete?.(0);
+		await vi.waitFor(() => expect(saveExclusions).toHaveBeenLastCalledWith(["Inbox/draft.md"]));
 	});
 });
