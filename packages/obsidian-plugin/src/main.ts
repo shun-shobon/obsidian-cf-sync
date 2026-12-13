@@ -51,9 +51,6 @@ export default class CFSyncPlugin extends Plugin {
 	}
 
 	private registerLifecycleEvents(controller: PluginController) {
-		this.registerObsidianProtocolHandler("cf-sync-auth", (params) => {
-			void controller.run(() => controller.finishLogin(params));
-		});
 		const refresh = () => {
 			void controller.run(async () => {
 				await controller.engine?.refresh();

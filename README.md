@@ -51,7 +51,7 @@ pnpm deploy
 In Obsidian, open **Settings → Community plugins → Browse**, search for **CF Sync**, and install and enable it. If restricted mode is on, turn on community plugins first.
 
 1. Enter your server URL and device name in the CF Sync settings, then sign in.
-2. Complete Access authentication in your browser and return to Obsidian from the callback page.
+2. Complete Access authentication in your browser, then paste the login code shown on the page into Obsidian.
 3. Create a remote vault on your first device. Select the same remote vault on additional devices.
 4. If existing files conflict, review the initial confirmation screen. Files with different contents are kept under separate names.
 

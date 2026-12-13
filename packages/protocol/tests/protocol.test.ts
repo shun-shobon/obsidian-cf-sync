@@ -2,7 +2,15 @@ import { toUint8Array, fromUint8Array } from "js-base64";
 import * as v from "valibot";
 import { describe, expect, it } from "vitest";
 
-import { conflictPath, digest, isExcluded, operationSchema, pathSchema } from "../src/index";
+import {
+	conflictPath,
+	digest,
+	formatLoginCode,
+	isExcluded,
+	operationSchema,
+	parseLoginCode,
+	pathSchema,
+} from "../src/index";
 
 describe("portable paths and explicit exclusions", () => {
 	it.each([
@@ -71,5 +79,13 @@ describe("wire encoding", () => {
 				baseRevision: -1,
 			}).success,
 		).toBe(false);
+	});
+});
+
+describe("login code", () => {
+	it("round-trips a code that contains the separator", () => {
+		const loginCode = { code: "issuer#code", state: "state" };
+
+		expect(parseLoginCode(formatLoginCode(loginCode))).toEqual(loginCode);
 	});
 });
