@@ -59,18 +59,19 @@ Each local vault connects to one remote vault. To use a different remote vault, 
 
 ## CLI
 
-Sync a Vault without Obsidian on macOS or Linux with Node.js 24 or later. Create an Access [service token](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/) and allow it with a **Service Auth** policy.
+Sync a Vault without Obsidian on macOS or Linux with Node.js 24 or later. `login` shows a URL to open in your browser; paste the login code shown after signing in.
 
 ```sh
 npm install -g obsidian-cf-sync
 export CF_SYNC_SERVER_URL=https://sync.example.com
-export CF_ACCESS_CLIENT_ID='your-client-id'
-export CF_ACCESS_CLIENT_SECRET='your-client-secret'
+obsidian-cf-sync login
 
 obsidian-cf-sync vault list
 obsidian-cf-sync init ./vault --vault REMOTE_VAULT_ID
 obsidian-cf-sync sync ./vault
 ```
+
+For CI and other unattended runs, create an Access [service token](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/), allow it with a **Service Auth** policy, and set `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`. These variables take precedence over a saved login.
 
 See `obsidian-cf-sync --help` for more options.
 

@@ -2,6 +2,8 @@ import * as v from "valibot";
 
 import { credentialsSchema } from "../../domain/credentials";
 import type { Credentials } from "../../domain/credentials";
+import type { Authorization } from "../http/authorization";
+import { oauthAuthorization, serviceTokenAuthorization } from "../http/authorization";
 import { readConfig } from "./config-file";
 
 export function requireEnvironmentCredentials(env: NodeJS.ProcessEnv): Credentials {
@@ -28,14 +30,14 @@ function readEnvironmentCredentials(env: NodeJS.ProcessEnv): Credentials | undef
 	return requireEnvironmentCredentials(env);
 }
 
-export async function resolveCredentials(
+export async function resolveAuthorization(
 	origin: string,
 	env: NodeJS.ProcessEnv,
-): Promise<Credentials> {
+): Promise<Authorization> {
 	const environmentCredentials = readEnvironmentCredentials(env);
 
 	if (environmentCredentials) {
-		return environmentCredentials;
+		return serviceTokenAuthorization(environmentCredentials);
 	}
 
 	const config = await readConfig(env);
@@ -43,9 +45,13 @@ export async function resolveCredentials(
 
 	if (!stored) {
 		throw new Error(
-			"Service Token is missing. Set CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET, then run config",
+			"Credentials are missing. Run login, or set CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET",
 		);
 	}
 
-	return stored;
+	if ("oauth" in stored) {
+		return oauthAuthorization(origin, stored.oauth, env);
+	}
+
+	return serviceTokenAuthorization(stored);
 }

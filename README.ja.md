@@ -59,18 +59,19 @@ Obsidianの**設定 → コミュニティプラグイン → 閲覧**から**CF
 
 ## CLI
 
-ObsidianなしでVaultを同期できます（macOS・Linux、Node.js 24以上）。Accessで**Service Auth**を許可した[サービストークン](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/)を用意します。
+ObsidianなしでVaultを同期できます（macOS・Linux、Node.js 24以上）。`login`が表示するURLをブラウザで開いてログインし、表示されたログインコードを貼り付けます。
 
 ```sh
 npm install -g obsidian-cf-sync
 export CF_SYNC_SERVER_URL=https://sync.example.com
-export CF_ACCESS_CLIENT_ID='your-client-id'
-export CF_ACCESS_CLIENT_SECRET='your-client-secret'
+obsidian-cf-sync login
 
 obsidian-cf-sync vault list
 obsidian-cf-sync init ./vault --vault REMOTE_VAULT_ID
 obsidian-cf-sync sync ./vault
 ```
+
+CIなどで無人実行する場合は、Accessで**Service Auth**を許可した[サービストークン](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/)を用意し、`CF_ACCESS_CLIENT_ID`と`CF_ACCESS_CLIENT_SECRET`を設定します。これらの環境変数は保存済みのログインより優先します。
 
 その他の使い方は`obsidian-cf-sync --help`を参照してください。
 
