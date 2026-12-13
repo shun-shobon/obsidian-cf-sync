@@ -20,11 +20,20 @@ function createTab() {
 	const logout = vi.fn(async () => {
 		delete controller.config.auth.tokens;
 	});
+	const login = vi.fn(async () => {
+		controller.config.auth.tokens = {} as never;
+	});
 	const controller = {
-		config: { server: "https://sync.example.com", auth: { tokens: {} }, vaultId: "vault" },
+		config: {
+			server: "https://sync.example.com",
+			deviceId: "current-device",
+			auth: { tokens: {} },
+			vaultId: "vault",
+		},
 		api,
 		account,
 		deleteDevice,
+		login,
 		logout,
 		saveDeviceName,
 		setDeviceName: vi.fn(async () => {}),
@@ -32,7 +41,41 @@ function createTab() {
 	} as unknown as PluginController;
 	const tab = new SyncSettingsTab({} as unknown as App, {} as unknown as Plugin, controller);
 	const update = vi.spyOn(tab, "update");
-	return { tab, api, account, deleteDevice, saveDeviceName, update };
+	return { tab, controller, api, account, deleteDevice, login, saveDeviceName, update };
+}
+
+function findSetting(tab: SyncSettingsTab, name: string) {
+	return tab
+		.getSettingDefinitions()
+		.flatMap((item) => ("items" in item ? (item.items ?? []) : [item]))
+		.find((item) => "name" in item && item.name === name);
+}
+
+function buttonSetting() {
+	const buttons: { text: string; cta: boolean; click: () => void }[] = [];
+	const fake = {
+		addButton: (configure: (component: unknown) => unknown) => {
+			const state = { text: "", cta: false, click: () => {} };
+			const button = {
+				setButtonText: (text: string) => {
+					state.text = text;
+					return button;
+				},
+				setCta: () => {
+					state.cta = true;
+					return button;
+				},
+				onClick: (click: () => void) => {
+					state.click = click;
+					return button;
+				},
+			};
+			configure(button);
+			buttons.push(state);
+			return fake;
+		},
+	};
+	return { buttons, fake: fake as never };
 }
 
 function names(items: SettingDefinitionItem[]): string[] {
@@ -104,30 +147,52 @@ describe("declarative settings", () => {
 		expect(account).not.toHaveBeenCalled();
 	});
 
-	it("設定からログアウトしたら、ログインが必要な項目をすぐに隠す", async () => {
+	it("ログイン済みならその旨とログアウトだけを表示し、ログアウトしたらログインが必要な項目をすぐに隠す", async () => {
 		const { tab, update } = createTab();
-		const clicks: (() => void)[] = [];
-		const button = {
-			setButtonText: () => button,
-			onClick: (click: () => void) => clicks.push(click),
-		};
-		const setting = {
-			addButton: (configure: (component: typeof button) => unknown) => {
-				configure(button);
-				return setting;
-			},
-		};
-		const authentication = tab
-			.getSettingDefinitions()
-			.flatMap((item) => ("items" in item ? (item.items ?? []) : []))
-			.find((item) => "name" in item && item.name === "Authentication");
-		render(authentication, setting as never);
-		const [, logout] = clicks;
+		const { buttons, fake } = buttonSetting();
+		const authentication = findSetting(tab, "Authentication");
+		expect(authentication).toMatchObject({ desc: expect.stringMatching(/^Logged in\./u) });
+		render(authentication, fake);
+		expect(buttons.map((button) => button.text)).toEqual(["Log out"]);
 
-		logout!();
+		buttons[0]!.click();
 
 		await vi.waitFor(() => expect(update).toHaveBeenCalledOnce());
 		expect(names(tab.getSettingDefinitions())).not.toContain("Devices");
+		expect(findSetting(tab, "Authentication")).toMatchObject({ desc: "Not logged in." });
+	});
+
+	it("ログインしていなければログインだけを表示し、ログインを終えたら表示を更新する", async () => {
+		const { tab, controller, login, update } = createTab();
+		delete controller.config.auth.tokens;
+		const { buttons, fake } = buttonSetting();
+		render(findSetting(tab, "Authentication"), fake);
+		expect(buttons).toMatchObject([{ text: "Log in with browser", cta: true }]);
+
+		buttons[0]!.click();
+
+		await vi.waitFor(() => expect(update).toHaveBeenCalledOnce());
+		expect(login).toHaveBeenCalledOnce();
+		expect(names(tab.getSettingDefinitions())).toContain("Devices");
+	});
+
+	it("端末名の行にこの端末の ID を表示し、端末一覧ではこの端末に印を付ける", async () => {
+		const { tab, account, update } = createTab();
+		account.mockReturnValue({
+			devices: async () => [
+				{ id: "current-device", name: "Laptop" },
+				{ id: "other-device", name: "Phone" },
+			],
+		});
+		expect(findSetting(tab, "Device name")).toMatchObject({ desc: "Device ID: current-device" });
+
+		render(list(tab, "Devices")[0]);
+		await vi.waitFor(() => expect(update).toHaveBeenCalledOnce());
+
+		expect(list(tab, "Devices")).toMatchObject([
+			{ name: "Laptop (this device)", desc: "current-device" },
+			{ name: "Phone", desc: "other-device" },
+		]);
 	});
 
 	it("does not render a remote response after the setting has been torn down", async () => {
