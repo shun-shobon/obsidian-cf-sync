@@ -1,5 +1,5 @@
-import { Modal, Platform } from "obsidian";
-import type { App } from "obsidian";
+import { Modal, Platform, Setting } from "obsidian";
+import type { App, ButtonComponent } from "obsidian";
 
 import { t } from "../i18n";
 
@@ -10,13 +10,18 @@ export interface LoginActions {
 }
 
 class LoginModal extends Modal {
-	private closed = false;
+	readonly closed: Promise<void>;
+	private isClosed = false;
+	private resolveClosed!: () => void;
 
 	constructor(
 		app: App,
 		private readonly actions: LoginActions,
 	) {
 		super(app);
+		this.closed = new Promise((resolve) => {
+			this.resolveClosed = resolve;
+		});
 	}
 
 	override onOpen() {
@@ -25,13 +30,20 @@ class LoginModal extends Modal {
 	}
 
 	ready(url: string) {
-		if (this.closed) {
+		if (this.isClosed) {
 			return;
 		}
 
 		this.contentEl.empty();
-		this.contentEl.createEl("p", { text: t(($) => $.ui.loginReady) });
-		const link = this.contentEl.createEl("a", {
+		this.renderBrowserStep(url);
+		this.renderCodeStep();
+	}
+
+	private renderBrowserStep(url: string) {
+		const setting = new Setting(this.contentEl)
+			.setName(t(($) => $.ui.openBrowserStep))
+			.setDesc(t(($) => $.ui.openBrowserDescription));
+		const link = setting.controlEl.createEl("a", {
 			href: url,
 			text: t(($) => $.ui.openBrowser),
 		});
@@ -42,26 +54,41 @@ class LoginModal extends Modal {
 				window.open(url, "_external");
 			}
 		});
-
-		const form = this.contentEl.createEl("form");
-		const input = form.createEl("input", {
-			type: "text",
-			placeholder: t(($) => $.ui.loginCode),
-			attr: { autocomplete: "off", spellcheck: "false" },
-		});
-		const button = form.createEl("button", {
-			type: "submit",
-			text: t(($) => $.ui.finishLogin),
-		});
-
-		form.addEventListener("submit", (event) => {
-			event.preventDefault();
-			void this.submit(input.value, button);
-		});
 	}
 
-	private async submit(loginCode: string, button: HTMLButtonElement) {
-		button.disabled = true;
+	private renderCodeStep() {
+		let loginCode = "";
+		let submitButton: ButtonComponent | undefined;
+		const submit = () => {
+			if (submitButton) {
+				void this.submit(loginCode, submitButton);
+			}
+		};
+
+		new Setting(this.contentEl)
+			.setName(t(($) => $.ui.loginCodeStep))
+			.setDesc(t(($) => $.ui.loginCodeDescription))
+			.addText((input) => {
+				input.setPlaceholder(t(($) => $.ui.loginCode)).onChange((value) => {
+					loginCode = value;
+				});
+				input.inputEl.addEventListener("keydown", (event) => {
+					if (event.key === "Enter") {
+						submit();
+					}
+				});
+			})
+			.addButton((button) => {
+				submitButton = button;
+				button
+					.setButtonText(t(($) => $.ui.finishLogin))
+					.setCta()
+					.onClick(submit);
+			});
+	}
+
+	private async submit(loginCode: string, button: ButtonComponent) {
+		button.setDisabled(true);
 
 		try {
 			await this.actions.finish(loginCode);
@@ -69,16 +96,18 @@ class LoginModal extends Modal {
 		} catch (error) {
 			this.actions.report(error);
 		} finally {
-			button.disabled = false;
+			button.setDisabled(false);
 		}
 	}
 
 	override onClose() {
-		this.closed = true;
+		this.isClosed = true;
 		this.contentEl.empty();
+		this.resolveClosed();
 	}
 }
 
+/** Resolves once the dialog is closed, whether or not the login finished. */
 export async function loginInBrowser(app: App, actions: LoginActions): Promise<void> {
 	const modal = new LoginModal(app, actions);
 	modal.open();
@@ -89,4 +118,6 @@ export async function loginInBrowser(app: App, actions: LoginActions): Promise<v
 		modal.close();
 		throw error;
 	}
+
+	await modal.closed;
 }
