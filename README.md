@@ -1,5 +1,7 @@
 # CF Sync
 
+![CF Sync](docs/assets/social-preview.png)
+
 English | [日本語](README.ja.md)
 
 An Obsidian plugin that syncs notes and attachments across devices using Cloudflare Workers, Durable Objects, and R2. You host the server in your own Cloudflare account.

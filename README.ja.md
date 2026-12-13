@@ -1,5 +1,7 @@
 # CF Sync
 
+![CF Sync](docs/assets/social-preview.png)
+
 [English](README.md) | 日本語
 
 Cloudflare Workers・Durable Objects・R2を使って、複数端末のノートと添付ファイルを同期するObsidianプラグインです。自分のCloudflareアカウントにサーバーを構築して使います。
