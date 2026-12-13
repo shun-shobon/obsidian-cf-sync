@@ -73,7 +73,7 @@ export class PluginController {
 	async finishLogin(params: Record<string, string>) {
 		await this.authentication().finish(params);
 		await this.account().registerDevice(this.config.deviceId, this.config.deviceName);
-		void new Notice(t(($) => $.ui.loginSuccess));
+		showNotice(t(($) => $.ui.loginSuccess));
 		await this.connect();
 	}
 
@@ -218,7 +218,7 @@ export class PluginController {
 				this.showSyncStatus(status);
 			},
 			onConflict: (file, message) => {
-				void new Notice(`${message}\n${file.path}`, 10000);
+				showNotice(`${message}\n${file.path}`, 10000);
 			},
 			confirmInitial: (paths) => confirmInitial(this.app, paths),
 		});
@@ -247,7 +247,7 @@ export class PluginController {
 			message = error.message;
 		}
 
-		void new Notice(`CF Sync: ${message}`, 10000);
+		showNotice(`CF Sync: ${message}`, 10000);
 		this.displayStatus("error", message);
 	}
 
@@ -255,4 +255,9 @@ export class PluginController {
 		this.stopped = true;
 		void this.engine?.dispose();
 	}
+}
+
+function showNotice(message: string, duration?: number) {
+	// oxlint-disable-next-line eslint/no-new -- Obsidian shows a Notice when it is constructed and has no other API for it.
+	new Notice(message, duration);
 }

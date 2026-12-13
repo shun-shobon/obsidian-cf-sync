@@ -29,7 +29,7 @@ export class SendPending {
 
 	/** Attachments and text travel in separate lanes so a slow upload does not hold back typing. */
 	async run(signal?: AbortSignal): Promise<void> {
-		for (;;) {
+		while (true) {
 			const before = this.pendingIds();
 			const results = await Promise.allSettled([
 				this.drainLane("text", signal),
@@ -62,7 +62,7 @@ export class SendPending {
 	}
 
 	private async sendAll(lane: Lane, signal?: AbortSignal): Promise<void> {
-		for (;;) {
+		while (true) {
 			const operation = await this.serialize(() => this.claimNext(lane), signal);
 			if (!operation) {
 				return;

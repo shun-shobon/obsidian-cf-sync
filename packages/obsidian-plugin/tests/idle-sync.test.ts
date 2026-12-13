@@ -208,7 +208,7 @@ it("sends an operation again when its transfer on the previous connection fails 
 	expect(operate.mock.calls[1]?.[0].opId).toBe(operate.mock.calls[0]?.[0].opId);
 });
 
-it.each([
+it.each<{ phase: SyncStatus["phase"]; error: Error | undefined }>([
 	{ phase: "paused", error: undefined },
 	{ phase: "offline", error: new ConnectionError("connection lost") },
 	{ phase: "error", error: new Error("revoked") },
