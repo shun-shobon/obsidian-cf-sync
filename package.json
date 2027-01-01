@@ -34,7 +34,7 @@
 		"js-base64": "catalog:",
 		"miniflare": "5.20261207.1",
 		"oxfmt": "0.85.0",
-		"oxlint": "1.97.0",
+		"oxlint": "1.100.0",
 		"oxlint-tsgolint": "7.1.2000",
 		"tsx": "4.23.18",
 		"typescript": "7.1.2",
